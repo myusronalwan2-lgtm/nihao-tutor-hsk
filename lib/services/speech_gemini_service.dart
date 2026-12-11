@@ -293,4 +293,4 @@ class SpeechGeminiService {
         'Pinyin: Wǒ tīngdào le: "$input". Hěn bàng! Nǐ kěyǐ wèn wǒ: "Nǐ jiào shénme míngzi?" huòzhě "Wǒ xiǎng hē chá."\n'
         'Arti: Saya mendengar: "$input". Bagus! Coba juga tanya: "Siapa namamu?" atau bilang: "Saya ingin minum teh."';
   }
-} 
+}
