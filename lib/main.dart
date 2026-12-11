@@ -61,7 +61,7 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.menu_book), label: 'HSK 1-4'),
           NavigationDestination(icon: Icon(Icons.mic), label: 'Speaking'),
           NavigationDestination(icon: Icon(Icons.smart_toy), label: 'AI Bot'),
-          NavigationDestination(icon: Icon(Icons.settings), label: 'Atur'),
+          NavigationDestination(icon: Icon(Icons.settings), label: 'Pengaturan'),
         ],
       ),
     );
@@ -114,7 +114,7 @@ class _FoundationPageState extends State<FoundationPage> with SingleTickerProvid
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Row(
             children: [
-              const Icon(Icons.temple_buddhist, color: Color(0xFFC62828)),
+              const Icon(Icons.school, color: Color(0xFFC62828)),
               const SizedBox(width: 8),
               Text('Level 0: Pinyin & Nada', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
             ],
@@ -356,7 +356,7 @@ class _ReadingPageState extends State<ReadingPage> {
                           if (!unlocked) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text('Kuasai ≥50% HSK ${lvl - 1} atau lulus Ujian HSK ${lvl - 1} untuk membuka (atau aktifkan Mode Bebas di tab Atur).'),
+                                content: Text('Kuasai ≥50% HSK ${lvl - 1} atau lulus Ujian HSK ${lvl - 1} untuk membuka (atau aktifkan Mode Bebas di Pengaturan).'),
                               ),
                             );
                             return;
@@ -388,13 +388,13 @@ class _ReadingPageState extends State<ReadingPage> {
               Row(
                 children: [
                   FilterChip(
-                    label: const Text('Pinyin'),
+                    label: const Text('Tampilkan Pinyin'),
                     selected: _showPinyin,
                     onSelected: (v) => setState(() => _showPinyin = v),
                   ),
                   const SizedBox(width: 8),
                   FilterChip(
-                    label: const Text('Arti'),
+                    label: const Text('Tampilkan Arti'),
                     selected: _showMeaning,
                     onSelected: (v) => setState(() => _showMeaning = v),
                   ),
@@ -427,14 +427,17 @@ class _ReadingPageState extends State<ReadingPage> {
                           ),
                           const Spacer(),
                           IconButton(
+                            tooltip: 'Dengar Normal',
                             icon: const Icon(Icons.volume_up, color: Color(0xFFC62828)),
                             onPressed: () => _svc.speak(item.hanzi),
                           ),
                           IconButton(
+                            tooltip: 'Dengar Pelan',
                             icon: const Icon(Icons.slow_motion_video, color: Colors.orange),
                             onPressed: () => _svc.speak(item.hanzi, slow: true),
                           ),
                           IconButton(
+                            tooltip: 'Tandai Dikuasai',
                             icon: Icon(isDone ? Icons.check_circle : Icons.check_circle_outline,
                                 color: isDone ? Colors.green : Colors.grey),
                             onPressed: () async {
@@ -745,7 +748,7 @@ class _SpeakingPageState extends State<SpeakingPage> {
 }
 
 // =======================================================
-// TAB 4: AI BOT ADAPTIF HSK 1-4 & OFFLINE ROLEPLAY
+// TAB 4: AI BOT ONLINE & OFFLINE SALING VOICE (SPEECH <-> SPEECH)
 // =======================================================
 class AiTutorPage extends StatefulWidget {
   const AiTutorPage({super.key});
@@ -756,40 +759,57 @@ class AiTutorPage extends StatefulWidget {
 
 class _AiTutorPageState extends State<AiTutorPage> {
   final _svc = SpeechGeminiService.instance;
-  final _textCtrl = TextEditingController();
-  bool _onlineMode = true;
+  final _onlineCtrl = TextEditingController();
+  final _offlineCtrl = TextEditingController();
+
+  bool _onlineMode = false; // Default ke Offline Voice agar langsung siap pakai
+  bool _offlineVoiceChat = true; // true = Voice Chat Bebas, false = Roleplay Terpandu
   bool _loading = false;
   bool _isListening = false;
   int _targetHsk = 1;
   int _scenarioIdx = 0;
   int? _stepIdx = 0;
+  String _roleplayHint = '';
 
-  final List<Map<String, String>> _messages = [
+  final List<Map<String, String>> _onlineMessages = [
     {
       'role': 'model',
-      'text': '你好！(Nǐ hǎo!)\nPinyin: Nǐ hǎo!\nArti: Halo!\n\nPilih level target HSK 1–4 di atas, lalu mulai ngobrol atau klik "+ Bacaan AI" untuk latihan membaca!'
+      'text': '你好！(Nǐ hǎo!)\nPinyin: Nǐ hǎo!\nArti: Halo!\n\nMode AI Online siap memakai Gemini 3.5 Flash-Lite. Pilih target HSK 1–4 lalu mulai mengobrol!'
+    }
+  ];
+  final List<Map<String, String>> _apiHistory = [];
+
+  final List<Map<String, String>> _offlineMessages = [
+    {
+      'role': 'model',
+      'text': '你好！我是小智。我们开始练习中文对话吧！\n'
+          'Pinyin: Nǐ hǎo! Wǒ shì Xiǎozhì. Wǒmen kāishǐ liànxí Zhōngwén duìhuà ba!\n'
+          'Arti: Halo! Saya Xiaozhi. Ayo mulai latihan ngobrol Mandarin!\n\nTekan tombol Mic di bawah untuk membalas dengan suaramu.'
     }
   ];
 
+  // --- Online Gemini Chat ---
   Future<void> _sendToGemini(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _loading) return;
 
-    _textCtrl.clear();
+    _onlineCtrl.clear();
     setState(() {
-      _messages.add({'role': 'user', 'text': trimmed});
+      _onlineMessages.add({'role': 'user', 'text': trimmed});
       _loading = true;
     });
 
     try {
       final reply = await _svc.chatWithGemini(
-        history: _messages.sublist(0, _messages.length - 1),
+        apiHistory: _apiHistory,
         userMessage: trimmed,
         targetHskLevel: _targetHsk,
       );
       if (!mounted) return;
+      _apiHistory.add({'role': 'user', 'text': trimmed});
+      _apiHistory.add({'role': 'model', 'text': reply});
       setState(() {
-        _messages.add({'role': 'model', 'text': reply});
+        _onlineMessages.add({'role': 'model', 'text': reply});
         _loading = false;
       });
       final firstLine = reply.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
@@ -797,16 +817,31 @@ class _AiTutorPageState extends State<AiTutorPage> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _messages.add({
+        _onlineMessages.add({
           'role': 'model',
-          'text': '⚠️ Mode Online Gagal: $e\n\nGanti sakelar ke "Offline" untuk tetap berlatih Roleplay HSK 1–4!'
+          'text': '⚠️ Mode Online Gagal: $e\n\nTips: Pindah ke tombol "Offline Voice" di atas untuk tetap ngobrol saling suara tanpa internet!'
         });
         _loading = false;
       });
     }
   }
 
-  Future<void> _voiceInputForChat() async {
+  // --- Offline Saling Voice Chat ---
+  void _sendOfflineMessage(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+
+    _offlineCtrl.clear();
+    final reply = _svc.replyOfflineVoice(trimmed, _targetHsk);
+    setState(() {
+      _offlineMessages.add({'role': 'user', 'text': trimmed});
+      _offlineMessages.add({'role': 'model', 'text': reply});
+    });
+    final firstLine = reply.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
+    if (firstLine.isNotEmpty) _svc.speak(firstLine);
+  }
+
+  Future<void> _listenForOnline() async {
     if (_isListening) {
       await _svc.stopListening();
       if (mounted) setState(() => _isListening = false);
@@ -816,8 +851,101 @@ class _AiTutorPageState extends State<AiTutorPage> {
     await _svc.startListening(
       onResult: (words, isFinal) {
         if (!mounted) return;
-        _textCtrl.text = words;
-        if (isFinal) setState(() => _isListening = false);
+        _onlineCtrl.text = words;
+        if (isFinal) {
+          setState(() => _isListening = false);
+          if (words.trim().isNotEmpty) _sendToGemini(words);
+        }
+      },
+      onStatus: (s) {
+        if (mounted && (s == 'done' || s == 'notListening')) setState(() => _isListening = false);
+      },
+      onError: (_) {
+        if (mounted) setState(() => _isListening = false);
+      },
+    );
+  }
+
+  Future<void> _listenForOfflineVoice() async {
+    if (_isListening) {
+      await _svc.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    setState(() => _isListening = true);
+    await _svc.startListening(
+      onResult: (words, isFinal) {
+        if (!mounted) return;
+        _offlineCtrl.text = words;
+        if (isFinal) {
+          setState(() => _isListening = false);
+          if (words.trim().isNotEmpty) _sendOfflineMessage(words);
+        }
+      },
+      onStatus: (s) {
+        if (mounted && (s == 'done' || s == 'notListening')) setState(() => _isListening = false);
+      },
+      onError: (err) {
+        if (mounted) {
+          setState(() => _isListening = false);
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Info Mic: $err')));
+        }
+      },
+    );
+  }
+
+  Future<void> _listenForRoleplay(RoleplayStep step) async {
+    if (_isListening) {
+      await _svc.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    setState(() {
+      _isListening = true;
+      _roleplayHint = 'Mendengarkan jawabanmu...';
+    });
+    await _svc.startListening(
+      onResult: (words, isFinal) {
+        if (!mounted) return;
+        setState(() => _roleplayHint = 'Terdengar: $words');
+        if (isFinal) {
+          setState(() => _isListening = false);
+          final cleanSpoken = words.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
+          if (cleanSpoken.isEmpty) {
+            setState(() => _roleplayHint = 'Suara belum terbaca, coba ucapkan lebih jelas atau ketuk pilihan di bawah.');
+            return;
+          }
+          // Cari pilihan yang paling cocok dengan ucapan
+          RoleplayOption bestOpt = step.options.first;
+          double bestScore = -1;
+          for (final opt in step.options) {
+            final target = opt.hanzi.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
+            int hits = 0;
+            for (int i = 0; i < target.length; i++) {
+              if (cleanSpoken.contains(target[i])) hits++;
+            }
+            final sc = target.isEmpty ? 0.0 : hits / target.length;
+            if (sc > bestScore) {
+              bestScore = sc;
+              bestOpt = opt;
+            }
+          }
+          if (bestScore >= 0.35) {
+            setState(() {
+              _stepIdx = bestOpt.nextStepIndex;
+              _roleplayHint = '✅ Cocok (${(bestScore * 100).round()}%): ${bestOpt.hanzi}';
+            });
+            if (bestOpt.nextStepIndex != null) {
+              final nextBot = MandarinData.roleplayScenarios[_scenarioIdx].steps[bestOpt.nextStepIndex!].botHanzi;
+              _svc.speak(nextBot);
+            }
+          } else {
+            setState(() => _roleplayHint = 'Belum cocok (${(bestScore * 100).round()}%). Coba ulangi atau ketuk kartu balasan.');
+          }
+        }
+      },
+      onStatus: (s) {
+        if (mounted && (s == 'done' || s == 'notListening')) setState(() => _isListening = false);
       },
       onError: (_) {
         if (mounted) setState(() => _isListening = false);
@@ -827,7 +955,8 @@ class _AiTutorPageState extends State<AiTutorPage> {
 
   @override
   void dispose() {
-    _textCtrl.dispose();
+    _onlineCtrl.dispose();
+    _offlineCtrl.dispose();
     super.dispose();
   }
 
@@ -844,8 +973,8 @@ class _AiTutorPageState extends State<AiTutorPage> {
               ),
               SegmentedButton<bool>(
                 segments: const [
-                  ButtonSegment(value: true, label: Text('AI Online')),
                   ButtonSegment(value: false, label: Text('Offline')),
+                  ButtonSegment(value: true, label: Text('AI Online')),
                 ],
                 selected: {_onlineMode},
                 onSelectionChanged: (s) => setState(() => _onlineMode = s.first),
@@ -853,34 +982,47 @@ class _AiTutorPageState extends State<AiTutorPage> {
             ],
           ),
         ),
-        if (_onlineMode)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-            child: Row(
-              children: [
-                const Text('Target:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                const SizedBox(width: 8),
-                DropdownButton<int>(
-                  isDense: true,
-                  value: _targetHsk,
-                  items: [1, 2, 3, 4].map((l) => DropdownMenuItem(value: l, child: Text('HSK $l'))).toList(),
-                  onChanged: (v) {
-                    if (v != null) setState(() => _targetHsk = v);
-                  },
-                ),
-                const Spacer(),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Row(
+            children: [
+              const Text('Level:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+              const SizedBox(width: 6),
+              DropdownButton<int>(
+                isDense: true,
+                value: _targetHsk,
+                items: [1, 2, 3, 4].map((l) => DropdownMenuItem(value: l, child: Text('HSK $l'))).toList(),
+                onChanged: (v) {
+                  if (v != null) setState(() => _targetHsk = v);
+                },
+              ),
+              const Spacer(),
+              if (_onlineMode)
                 ActionChip(
                   avatar: const Icon(Icons.auto_stories, size: 16),
                   label: const Text('+ Bacaan AI'),
                   onPressed: () => _sendToGemini(
-                    'Buatkan 1 paragraf bacaan pendek Mandarin level HSK $_targetHsk (3-4 kalimat) lengkap dengan Pinyin, arti Bahasa Indonesia, dan 1 pertanyaan pemahaman untuk saya jawab.',
+                    'Buatkan 1 paragraf bacaan pendek Mandarin level HSK $_targetHsk (3-4 kalimat) lengkap dengan Pinyin, arti Bahasa Indonesia, dan 1 pertanyaan pemahaman.',
                   ),
+                )
+              else
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: true, label: Text('Voice Chat')),
+                    ButtonSegment(value: false, label: Text('Roleplay')),
+                  ],
+                  selected: {_offlineVoiceChat},
+                  onSelectionChanged: (s) => setState(() => _offlineVoiceChat = s.first),
                 ),
-              ],
-            ),
+            ],
           ),
+        ),
         const Divider(height: 1),
-        Expanded(child: _onlineMode ? _buildOnlineChat() : _buildOfflineRoleplay()),
+        Expanded(
+          child: _onlineMode
+              ? _buildOnlineChat()
+              : (_offlineVoiceChat ? _buildOfflineVoiceChat() : _buildOfflineRoleplay()),
+        ),
       ],
     );
   }
@@ -891,9 +1033,9 @@ class _AiTutorPageState extends State<AiTutorPage> {
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.all(12),
-            itemCount: _messages.length,
+            itemCount: _onlineMessages.length,
             itemBuilder: (context, i) {
-              final m = _messages[i];
+              final m = _onlineMessages[i];
               final isUser = m['role'] == 'user';
               return Align(
                 alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
@@ -935,13 +1077,13 @@ class _AiTutorPageState extends State<AiTutorPage> {
               IconButton(
                 icon: Icon(_isListening ? Icons.stop_circle : Icons.mic,
                     color: _isListening ? Colors.red : const Color(0xFFC62828)),
-                onPressed: _voiceInputForChat,
+                onPressed: _listenForOnline,
               ),
               Expanded(
                 child: TextField(
-                  controller: _textCtrl,
+                  controller: _onlineCtrl,
                   decoration: const InputDecoration(
-                    hintText: 'Ketik / ucapkan Mandarin atau Indo...',
+                    hintText: 'Ketik / bicara Mandarin atau Indo...',
                     border: OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -949,7 +1091,97 @@ class _AiTutorPageState extends State<AiTutorPage> {
                 ),
               ),
               const SizedBox(width: 6),
-              IconButton.filled(onPressed: () => _sendToGemini(_textCtrl.text), icon: const Icon(Icons.send)),
+              IconButton.filled(onPressed: () => _sendToGemini(_onlineCtrl.text), icon: const Icon(Icons.send)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOfflineVoiceChat() {
+    const quickStarters = ['你好', '你叫什么名字？', '我很好，谢谢', '我想喝茶', '这个多少钱？', '再见'];
+    return Column(
+      children: [
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.all(12),
+            itemCount: _offlineMessages.length,
+            itemBuilder: (context, i) {
+              final m = _offlineMessages[i];
+              final isUser = m['role'] == 'user';
+              return Align(
+                alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(12),
+                  constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
+                  decoration: BoxDecoration(
+                    color: isUser ? const Color(0xFFC62828) : Colors.amber.shade50,
+                    borderRadius: BorderRadius.circular(14),
+                    border: isUser ? null : Border.all(color: Colors.amber.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(m['text'] ?? '', style: TextStyle(color: isUser ? Colors.white : Colors.black87, fontSize: 15)),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: IconButton(
+                          iconSize: 20,
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          icon: Icon(Icons.volume_up, color: isUser ? Colors.white : const Color(0xFFC62828)),
+                          onPressed: () => _svc.speak((m['text'] ?? '').split('\n').first),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(
+            children: quickStarters.map((q) {
+              return Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: ActionChip(
+                  label: Text(q, style: const TextStyle(fontSize: 12)),
+                  onPressed: () => _sendOfflineMessage(q),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+          child: Row(
+            children: [
+              FloatingActionButton.small(
+                heroTag: 'offline_mic_btn',
+                backgroundColor: _isListening ? Colors.red : const Color(0xFFC62828),
+                foregroundColor: Colors.white,
+                onPressed: _listenForOfflineVoice,
+                child: Icon(_isListening ? Icons.stop : Icons.mic),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _offlineCtrl,
+                  decoration: InputDecoration(
+                    hintText: _isListening ? 'Mendengarkan Mandarin...' : 'Tekan Mic untuk bicara atau ketik...',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  onSubmitted: _sendOfflineMessage,
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton.filled(onPressed: () => _sendOfflineMessage(_offlineCtrl.text), icon: const Icon(Icons.send)),
             ],
           ),
         ),
@@ -972,7 +1204,14 @@ class _AiTutorPageState extends State<AiTutorPage> {
             (i) => DropdownMenuItem(value: i, child: Text(MandarinData.roleplayScenarios[i].title)),
           ),
           onChanged: (v) {
-            if (v != null) setState(() { _scenarioIdx = v; _stepIdx = 0; });
+            if (v != null) {
+              setState(() {
+                _scenarioIdx = v;
+                _stepIdx = 0;
+                _roleplayHint = '';
+              });
+              _svc.speak(MandarinData.roleplayScenarios[v].steps[0].botHanzi);
+            }
           },
         ),
         const SizedBox(height: 16),
@@ -985,7 +1224,16 @@ class _AiTutorPageState extends State<AiTutorPage> {
                 children: [
                   const Text('🎉 Skenario Selesai!', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 12),
-                  ElevatedButton(onPressed: () => setState(() => _stepIdx = 0), child: const Text('Ulangi Skenario')),
+                  ElevatedButton(
+                    onPressed: () {
+                      setState(() {
+                        _stepIdx = 0;
+                        _roleplayHint = '';
+                      });
+                      _svc.speak(scenario.steps[0].botHanzi);
+                    },
+                    child: const Text('Ulangi Skenario'),
+                  ),
                 ],
               ),
             ),
@@ -1014,8 +1262,24 @@ class _AiTutorPageState extends State<AiTutorPage> {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: _isListening ? Colors.red : const Color(0xFFC62828),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(vertical: 12),
+            ),
+            onPressed: () => _listenForRoleplay(step),
+            icon: Icon(_isListening ? Icons.stop : Icons.mic),
+            label: Text(_isListening ? 'Mendengarkan...' : 'Balas Pakai Suara (Mic)'),
+          ),
+          if (_roleplayHint.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(_roleplayHint, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500)),
+            ),
           const SizedBox(height: 14),
-          const Text('Pilih balasanmu:', style: TextStyle(fontWeight: FontWeight.w600)),
+          const Text('Atau ketuk pilihan balasan:', style: TextStyle(fontWeight: FontWeight.w600)),
           const SizedBox(height: 8),
           ...step.options.map((opt) => Card(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -1025,8 +1289,15 @@ class _AiTutorPageState extends State<AiTutorPage> {
                   isThreeLine: true,
                   trailing: IconButton(icon: const Icon(Icons.volume_up), onPressed: () => _svc.speak(opt.hanzi)),
                   onTap: () {
-                    _svc.speak(opt.hanzi);
-                    setState(() => _stepIdx = opt.nextStepIndex);
+                    setState(() {
+                      _stepIdx = opt.nextStepIndex;
+                      _roleplayHint = '';
+                    });
+                    if (opt.nextStepIndex != null) {
+                      _svc.speak(scenario.steps[opt.nextStepIndex!].botHanzi);
+                    } else {
+                      _svc.speak(opt.hanzi);
+                    }
                   },
                 ),
               )),
@@ -1037,7 +1308,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
 }
 
 // =======================================================
-// TAB 5: PENGATURAN API KEY, MODE BEBAS, & SUARA OFFLINE
+// TAB 5: PENGATURAN (100% BAHASA INDONESIA)
 // =======================================================
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -1084,7 +1355,7 @@ class _SettingsPageState extends State<SettingsPage> {
         Card(
           child: SwitchListTile(
             title: const Text('Mode Bebas (Buka Semua Level HSK 1–4)'),
-            subtitle: const Text('Aktifkan jika ingin langsung melompat ke HSK 2, 3, atau 4 tanpa menunggu syarat kelulusan.'),
+            subtitle: const Text('Aktifkan jika ingin langsung belajar HSK 2, 3, atau 4 tanpa menunggu syarat kelulusan.'),
             value: _freeMode,
             onChanged: (v) async {
               await _svc.setFreeMode(v);
@@ -1099,7 +1370,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('🔑 Gemini API Key (Untuk AI Bot Online)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                const Text('🔑 Kunci API Gemini (Untuk AI Online)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                 const SizedBox(height: 6),
                 const Text('Tersimpan lokal hanya di HP kamu (tidak ikut saat berbagi APK).', style: TextStyle(fontSize: 13)),
                 const SizedBox(height: 12),
@@ -1107,7 +1378,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   controller: _keyCtrl,
                   obscureText: _obscure,
                   decoration: InputDecoration(
-                    labelText: 'Tempel API Key Gemini di sini',
+                    labelText: 'Tempel Kunci API Gemini di sini',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
                       icon: Icon(_obscure ? Icons.visibility : Icons.visibility_off),
@@ -1121,11 +1392,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     await _svc.saveApiKey(_keyCtrl.text);
                     if (!context.mounted) return;
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('API Key tersimpan di HP!')),
+                      const SnackBar(content: Text('Kunci API tersimpan di HP!')),
                     );
                   },
                   icon: const Icon(Icons.save),
-                  label: const Text('Simpan API Key'),
+                  label: const Text('Simpan Kunci API'),
                 ),
               ],
             ),
@@ -1141,10 +1412,10 @@ class _SettingsPageState extends State<SettingsPage> {
               children: [
                 Text('📶 Cara Aktifkan Suara Mandarin Offline di Android', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 SizedBox(height: 8),
-                Text('1. Suara Listening (TTS) Offline:\n'
+                Text('1. Suara Pembaca / Listening (TTS) Offline:\n'
                     '   Pengaturan HP -> Sistem -> Bahasa & Masukan -> Output Teks-ke-Ucapan -> Ikon Gerigi Google Speech -> Instal data suara -> Unduh "Chinese (China)".\n\n'
-                    '2. Speaking Mic (STT) Offline:\n'
-                    '   Aplikasi Google -> Setelan -> Suara -> Pengenalan Ucapan Offline -> Unduh "中文 (中国)".'),
+                    '2. Pengenalan Suara / Speaking Mic (STT) Offline:\n'
+                    '   Aplikasi Google -> Setelan -> Suara -> Pengenalan Ucapan Offline -> Unduh paket bahasa Mandarin Tiongkok.'),
               ],
             ),
           ),
