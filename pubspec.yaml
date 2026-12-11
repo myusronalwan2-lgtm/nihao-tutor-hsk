@@ -1,7 +1,7 @@
 name: mandarin_tutor
 description: Aplikasi belajar bahasa Mandarin HSK 1-4 (offline dan AI semi-offline).
 publish_to: 'none'
-version: 2.0.0+2
+version: 2.1.0+3
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -13,3 +13,6 @@ dependencies:
   speech_to_text: ^7.3.0
   http: ^1.6.0
   shared_preferences: ^2.5.6
+
+flutter:
+  uses-material-design: true
