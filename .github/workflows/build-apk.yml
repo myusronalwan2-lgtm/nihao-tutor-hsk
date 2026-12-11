@@ -1,0 +1,79 @@
+name: Build Mandarin Tutor APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'lib/**'
+      - 'pubspec.yaml'
+      - '.github/workflows/build-apk.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build_apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate Android project & inject permissions
+        run: |
+          mkdir -p /tmp/app_src
+          cp -r lib pubspec.yaml /tmp/app_src/
+          rm -rf lib pubspec.yaml test
+          flutter create --platforms=android --org com.belajarmandarin --project-name mandarin_tutor .
+          rm -rf lib pubspec.yaml test analysis_options.yaml
+          cp -r /tmp/app_src/lib /tmp/app_src/pubspec.yaml .
+          python3 - << 'EOF'
+          import pathlib
+          p = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text()
+          perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.RECORD_AUDIO"/>
+          """
+          queries = """        <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+                  </intent>
+          """
+          txt = txt.replace("<application", perms + "    <application", 1)
+          if "<queries>" in txt:
+              txt = txt.replace("<queries>", "<queries>\n" + queries, 1)
+          else:
+              txt = txt.replace("<application", "    <queries>\n" + queries + "    </queries>\n    <application", 1)
+          txt = txt.replace('android:label="mandarin_tutor"', 'android:label="Nihao Tutor"')
+          p.write_text(txt)
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Publish to GitHub Releases
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v2.0.${{ github.run_number }}
+          name: Nihao Tutor HSK 1-4 v2.0.${{ github.run_number }}
+          files: build/app/outputs/flutter-apk/app-release.apk
