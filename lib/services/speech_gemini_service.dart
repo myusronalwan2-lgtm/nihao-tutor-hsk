@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,28 +13,48 @@ class SpeechGeminiService {
   final SpeechToText _stt = SpeechToText();
   final SharedPreferencesAsync _prefs = SharedPreferencesAsync();
 
+  final ValueNotifier<String> langNotifier = ValueNotifier<String>('zh');
+
+  static const _keyLang = 'selected_learning_lang';
   static const _keyApiKey = 'gemini_api_key';
   static const _keyMastered = 'mastered_phrase_ids';
+  static const _keyCompletedUnits = 'completed_unit_ids';
   static const _keyPassedExams = 'passed_hsk_exams';
   static const _keyFreeMode = 'free_unlock_all_levels';
 
-  bool _ttsInitialized = false;
+  bool _ttsReady = false;
+  String _activeTtsLang = '';
   bool _sttInitialized = false;
   String _zhLocaleId = 'zh_CN';
+  String _deLocaleId = 'de_DE';
 
-  Future<void> initTts() async {
-    if (_ttsInitialized) return;
-    await _tts.setLanguage('zh-CN');
-    await _tts.setVolume(1.0);
-    await _tts.setPitch(1.0);
-    await _tts.setSpeechRate(0.45);
-    _ttsInitialized = true;
+  Future<void> initLanguage() async {
+    final saved = await _prefs.getString(_keyLang);
+    if (saved == 'zh' || saved == 'de') {
+      langNotifier.value = saved!;
+    }
   }
 
-  Future<void> speak(String text, {bool slow = false}) async {
-    await initTts();
+  Future<void> setLanguage(String lang) async {
+    await stopSpeaking();
+    await stopListening();
+    langNotifier.value = lang;
+    await _prefs.setString(_keyLang, lang);
+  }
+
+  Future<void> speak(String text, {bool slow = false, String? lang}) async {
+    final code = lang ?? langNotifier.value;
+    final ttsLocale = code == 'de' ? 'de-DE' : 'zh-CN';
+    if (!_ttsReady || _activeTtsLang != ttsLocale) {
+      await _tts.setLanguage(ttsLocale);
+      await _tts.setVolume(1.0);
+      await _tts.setPitch(1.0);
+      _ttsReady = true;
+      _activeTtsLang = ttsLocale;
+    }
     await _tts.stop();
-    await _tts.setSpeechRate(slow ? 0.28 : 0.45);
+    final rate = code == 'de' ? (slow ? 0.34 : 0.48) : (slow ? 0.28 : 0.45);
+    await _tts.setSpeechRate(rate);
     await _tts.speak(text);
   }
 
@@ -56,10 +77,13 @@ class SpeechGeminiService {
         final id = loc.localeId.toLowerCase();
         if (id == 'zh_cn' || id == 'zh-cn' || id.startsWith('cmn')) {
           _zhLocaleId = loc.localeId;
-          break;
-        }
-        if (id.startsWith('zh')) {
+        } else if (id.startsWith('zh') && _zhLocaleId == 'zh_CN') {
           _zhLocaleId = loc.localeId;
+        }
+        if (id == 'de_de' || id == 'de-de') {
+          _deLocaleId = loc.localeId;
+        } else if (id.startsWith('de') && _deLocaleId == 'de_DE') {
+          _deLocaleId = loc.localeId;
         }
       }
       _sttInitialized = true;
@@ -71,6 +95,7 @@ class SpeechGeminiService {
     required void Function(String text, bool isFinal) onResult,
     void Function(String status)? onStatus,
     void Function(String error)? onError,
+    String? lang,
   }) async {
     final ok = await initStt(onStatus: onStatus, onError: onError);
     if (!ok) {
@@ -78,8 +103,9 @@ class SpeechGeminiService {
       return;
     }
     await _tts.stop();
+    final code = lang ?? langNotifier.value;
     await _stt.listen(
-      localeId: _zhLocaleId,
+      localeId: code == 'de' ? _deLocaleId : _zhLocaleId,
       listenFor: const Duration(seconds: 15),
       pauseFor: const Duration(seconds: 3),
       onResult: (res) => onResult(res.recognizedWords, res.finalResult),
@@ -95,7 +121,34 @@ class SpeechGeminiService {
     await _stt.stop();
   }
 
-  // --- Penyimpanan Lokal ---
+  double calculateMatch(String target, String spoken, String lang) {
+    if (lang == 'zh') {
+      final cleanTarget = target.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
+      final cleanSpoken = spoken.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
+      if (cleanTarget.isEmpty || cleanSpoken.isEmpty) return 0.0;
+      int hits = 0;
+      for (int i = 0; i < cleanTarget.length; i++) {
+        if (cleanSpoken.contains(cleanTarget[i])) hits++;
+      }
+      return hits / cleanTarget.length;
+    } else {
+      String norm(String s) => s
+          .toLowerCase()
+          .replaceAll(RegExp(r'[^a-zäöüß0-9\s]'), ' ')
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      final tWords = norm(target).split(' ').where((w) => w.isNotEmpty).toList();
+      final sWords = norm(spoken).split(' ').where((w) => w.isNotEmpty).toSet();
+      if (tWords.isEmpty || sWords.isEmpty) return 0.0;
+      int hits = 0;
+      for (final w in tWords) {
+        if (sWords.contains(w)) hits++;
+      }
+      return hits / tWords.length;
+    }
+  }
+
+  // --- Penyimpanan Progresi & Pengaturan ---
   Future<String> getApiKey() async => (await _prefs.getString(_keyApiKey)) ?? '';
 
   Future<void> saveApiKey(String key) async => await _prefs.setString(_keyApiKey, key.trim());
@@ -115,30 +168,62 @@ class SpeechGeminiService {
     await _prefs.setStringList(_keyMastered, current.toList());
   }
 
-  Future<Set<int>> getPassedExams() async {
-    final list = await _prefs.getStringList(_keyPassedExams);
-    return list?.map((e) => int.tryParse(e) ?? 0).where((e) => e > 0).toSet() ?? <int>{};
+  Future<Set<String>> getCompletedUnits() async {
+    final list = await _prefs.getStringList(_keyCompletedUnits);
+    return list?.toSet() ?? <String>{};
   }
 
-  Future<void> markExamPassed(int hskLevel) async {
-    final current = await getPassedExams();
-    current.add(hskLevel);
-    await _prefs.setStringList(_keyPassedExams, current.map((e) => e.toString()).toList());
+  Future<void> toggleCompletedUnit(String unitId) async {
+    final current = await getCompletedUnits();
+    if (current.contains(unitId)) {
+      current.remove(unitId);
+    } else {
+      current.add(unitId);
+    }
+    await _prefs.setStringList(_keyCompletedUnits, current.toList());
+  }
+
+  Future<void> markUnitCompleted(String unitId) async {
+    final current = await getCompletedUnits();
+    current.add(unitId);
+    await _prefs.setStringList(_keyCompletedUnits, current.toList());
+  }
+
+  Future<Set<int>> getPassedExams(String lang) async {
+    final list = await _prefs.getStringList(_keyPassedExams) ?? <String>[];
+    final result = <int>{};
+    for (final entry in list) {
+      if (entry.startsWith('${lang}_')) {
+        final n = int.tryParse(entry.substring(lang.length + 1));
+        if (n != null && n >= 0) result.add(n);
+      } else if (!entry.contains('_') && lang == 'zh') {
+        final n = int.tryParse(entry);
+        if (n != null && n >= 0) result.add(n);
+      }
+    }
+    return result;
+  }
+
+  Future<void> markExamPassed(String lang, int level) async {
+    final list = (await _prefs.getStringList(_keyPassedExams))?.toSet() ?? <String>{};
+    list.add('${lang}_$level');
+    await _prefs.setStringList(_keyPassedExams, list.toList());
   }
 
   Future<bool> getFreeMode() async => (await _prefs.getBool(_keyFreeMode)) ?? false;
 
   Future<void> setFreeMode(bool enabled) async => await _prefs.setBool(_keyFreeMode, enabled);
 
-  // --- Gemini AI Bot (Model Terbaru: gemini-3.5-flash-lite) ---
+  // --- Gemini AI Bot Dual-Language (gemini-3.5-flash-lite) ---
   Future<String> chatWithGemini({
     required List<Map<String, String>> apiHistory,
     required String userMessage,
-    required int targetHskLevel,
+    required int targetLevel,
+    required String lang,
   }) async {
     final apiKey = await getApiKey();
     if (apiKey.isEmpty) {
-      throw Exception('API Key Gemini belum diisi. Silakan tempel di tab Pengaturan.');
+      throw Exception('Kunci API Gemini belum diisi. Silakan tempel di tab Pengaturan.');
     }
 
     final url = Uri.parse(
@@ -161,39 +246,49 @@ class SpeechGeminiService {
       ],
     });
 
-    final levelGuideline = switch (targetHskLevel) {
-      1 => 'Level HSK 1 (Pemula): pakai kalimat sangat pendek, kosakata dasar, wajib beri Pinyin & arti Bahasa Indonesia.',
-      2 => 'Level HSK 2: pakai kalimat sehari-hari dengan pola 比/过/虽然...但是..., beri Pinyin & arti Bahasa Indonesia.',
-      3 => 'Level HSK 3: pakai kalimat majemuk pola 把/被/如果...就.../越...越..., beri Pinyin & arti Bahasa Indonesia.',
-      _ => 'Level HSK 4 (Menengah): pakai bahasa natural & konjungsi 不仅...而且.../不管...都.../既然...就..., beri Pinyin ringkas & penjelasan Bahasa Indonesia.',
-    };
+    final String systemPrompt;
+    if (lang == 'de') {
+      final levelTag = switch (targetLevel) {
+        1 => 'A1 (Pemula: kalimat sederhana, kosakata dasar)',
+        2 => 'A2 (Dasar lanjut: Perfekt, Modalverben, weil/dass)',
+        3 => 'B1 (Menengah: Nebensatz obwohl/wenn, Passiv, Konjunktiv II)',
+        4 => 'B2 (Menengah atas: je...desto, opini formal, Genitiv)',
+        _ => 'C1 (Mahir/Akademik: Konjunktiv I, Modalpartikel, Funktionsverbgefüge)',
+      };
+      systemPrompt = 'Kamu adalah guru bahasa Jerman ramah untuk pelajar berbahasa Indonesia. '
+          'Sesuaikan gaya bahasa dengan level $levelTag.\n'
+          'Format balasan ringkas:\n'
+          '1) Kalimat Bahasa Jerman di baris pertama (hanya teks Jerman agar bisa dibacakan TTS)\n'
+          '2) Arti: ...\n'
+          '3) Koreksi / Tips Tata Bahasa singkat dalam Bahasa Indonesia + ajukan 1 pertanyaan lanjutan level tersebut.';
+    } else {
+      final levelTag = switch (targetLevel) {
+        1 => 'HSK 1 (Pemula: kalimat sangat pendek, kosakata dasar)',
+        2 => 'HSK 2 (Dasar lanjut: pola 比/过/虽然...但是...)',
+        3 => 'HSK 3 (Menengah awal: pola 把/被/如果...就.../越...越...)',
+        _ => 'HSK 4 (Menengah: bahasa natural, 不仅...而且.../不管...都.../既然...就...)',
+      };
+      systemPrompt = 'Kamu adalah guru bahasa Mandarin ramah untuk pelajar berbahasa Indonesia. '
+          'Sesuaikan materi dengan $levelTag.\n'
+          'Format balasan ringkas:\n'
+          '1) Kalimat Mandarin (Hanzi) di baris pertama\n'
+          '2) Pinyin: ...\n'
+          '3) Arti: ...\n'
+          '4) Koreksi/Tips singkat Bahasa Indonesia + ajukan 1 pertanyaan lanjutan sesuai level tersebut.';
+    }
 
     final payload = {
       'systemInstruction': {
         'parts': [
-          {
-            'text': 'Kamu adalah guru bahasa Mandarin ramah untuk pelajar berbahasa Indonesia. '
-                'Sesuaikan materi dengan $levelGuideline\n'
-                'Format balasan ringkas:\n'
-                '1) Kalimat Mandarin (Hanzi) di baris pertama\n'
-                '2) Pinyin: ...\n'
-                '3) Arti: ...\n'
-                '4) Koreksi/Tips singkat Bahasa Indonesia + ajukan 1 pertanyaan lanjutan sesuai level HSK $targetHskLevel.'
-          }
+          {'text': systemPrompt}
         ]
       },
       'contents': contents,
-      'generationConfig': {
-        'maxOutputTokens': 600,
-      }
+      'generationConfig': {'maxOutputTokens': 600}
     };
 
     final response = await http
-        .post(
-          url,
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode(payload),
-        )
+        .post(url, headers: {'Content-Type': 'application/json'}, body: jsonEncode(payload))
         .timeout(const Duration(seconds: 25));
 
     if (response.statusCode != 200) {
@@ -209,8 +304,75 @@ class SpeechGeminiService {
     return parts.map((e) => e['text']?.toString() ?? '').join('\n').trim();
   }
 
-  // --- Offline Conversational Voice Engine (Saling Speech Tanpa Internet) ---
-  String replyOfflineVoice(String input, int targetHsk) {
+  // --- Offline Conversational Voice Engine (Mandarin & Jerman) ---
+  String replyOfflineVoice(String input, int targetLevel, String lang) {
+    if (lang == 'de') {
+      return _replyOfflineGerman(input, targetLevel);
+    }
+    return _replyOfflineMandarin(input, targetLevel);
+  }
+
+  String _replyOfflineGerman(String input, int targetLevel) {
+    final s = input.toLowerCase().trim();
+
+    if (s.contains('tschüss') || s.contains('auf wiedersehen') || s.contains('bis morgen') || s.contains('dadah')) {
+      return 'Auf Wiedersehen! Viel Erfolg beim Deutschlernen und bis zum nächsten Mal!\n'
+          'Arti: Sampai jumpa! Semoga sukses belajar bahasa Jermannya dan sampai ketemu lagi!';
+    }
+    if (s.contains('danke') || s.contains('vielen dank') || s.contains('makasih')) {
+      return 'Gern geschehen! Es freut mich, mit dir auf Deutsch zu sprechen.\n'
+          'Arti: Sama-sama! Saya senang bisa berbicara bahasa Jerman denganmu.';
+    }
+    if (s.contains('wie geht') || s.contains('kabar')) {
+      return 'Mir geht es sehr gut, danke! Und wie geht es dir heute?\n'
+          'Arti: Kabar saya sangat baik, terima kasih! Bagaimana kabarmu hari ini?';
+    }
+    if (s.contains('hallo') || s.contains('guten tag') || s.contains('guten morgen') || s.contains('guten abend') || s.contains('halo')) {
+      return 'Hallo! Schön, dass du da bist. Wie geht es dir heute?\n'
+          'Arti: Halo! Senang kamu di sini. Bagaimana kabarmu hari ini?';
+    }
+    if (s.contains('wie heißt du') || s.contains('wie heißen sie') || s.contains('siapa nama')) {
+      return 'Ich heiße Klara und bin deine Offline-Deutschlehrerin. Wie heißt du?\n'
+          'Arti: Nama saya Klara dan saya guru bahasa Jerman offlinemu. Siapa namamu?';
+    }
+    if (s.contains('ich heiße') || s.contains('mein name') || s.contains('ich bin')) {
+      return 'Freut mich, dich kennenzulernen! Woher kommst du und warum lernst du Deutsch?\n'
+          'Arti: Senang berkenalan denganmu! Dari mana asalmu dan mengapa kamu belajar bahasa Jerman?';
+    }
+    if (s.contains('indonesien') || s.contains('deutschland') || s.contains('woher') || s.contains('studieren') || s.contains('arbeiten')) {
+      return 'Indonesien ist ein wunderschönes Land! Möchtest du später in Deutschland studieren oder arbeiten?\n'
+          'Arti: Indonesia negara yang indah! Apakah nanti kamu ingin kuliah atau bekerja di Jerman?';
+    }
+    if (s.contains('verstehe nicht') || s.contains('langsamer') || s.contains('schwer')) {
+      return 'Kein Problem! Sprechen wir ganz langsam. Sag mir einfach: Ich lerne jeden Tag Deutsch.\n'
+          'Arti: Tidak masalah! Ayo bicara pelan-pelan. Coba ucapkan: "Saya belajar Jerman setiap hari."';
+    }
+    if (s.contains('kaffee') || s.contains('wasser') || s.contains('tee') || s.contains('essen') || s.contains('hunger') || s.contains('durst')) {
+      return 'Das klingt lecker! Ich hätte gern eine Tasse Kaffee. Was möchtest du trinken?\n'
+          'Arti: Kedengarannya enak! Saya mau secangkir kopi. Kamu ingin minum apa?';
+    }
+    if (s.contains('wie viel') || s.contains('kostet') || s.contains('teuer') || s.contains('euro')) {
+      return 'Das kostet insgesamt zwanzig Euro. Möchtest du bar oder mit Karte bezahlen?\n'
+          'Arti: Totalnya dua puluh euro. Kamu mau bayar tunai atau pakai kartu?';
+    }
+    if (s.contains('wetter') || s.contains('regen') || s.contains('regnet') || s.contains('kalt') || s.contains('warm')) {
+      return 'Das Wetter ist heute angenehm, obwohl es etwas windig ist. Gehst du heute noch spazieren?\n'
+          'Arti: Cuaca hari ini nyaman, meskipun agak berangin. Apakah hari ini kamu jalan-jalan keluar?';
+    }
+    if (s.contains('gut') || s.contains('super') || s.contains('toll') || s.contains('ja') || s.contains('baik')) {
+      return 'Wunderbar! Je öfter man spricht, desto sicherer wird man. Worüber möchtest du als Nächstes reden?\n'
+          'Arti: Luar biasa! Semakin sering berbicara, semakin percaya diri. Mau mengobrol soal apa selanjutnya?';
+    }
+
+    if (targetLevel >= 4) {
+      return 'Interessanter Punkt! Meiner Meinung nach solltest du das auf Niveau B2/C1 weiter vertiefen. Was denkst du darüber?\n'
+          'Arti: Poin menarik ("$input")! Menurutku kamu bisa mendalami ini di level B2/C1. Bagaimana pendapatmu tentang hal itu?';
+    }
+    return 'Ich habe verstanden: $input. Sehr gut! Versuch mal zu fragen: Wie heißt du? oder Wie viel kostet das?\n'
+        'Arti: Saya menangkap: "$input". Bagus! Coba juga tanya: "Wie heißt du?" (Siapa namamu?) atau "Wie viel kostet das?" (Berapa harganya?)';
+  }
+
+  String _replyOfflineMandarin(String input, int targetLevel) {
     final s = input.toLowerCase().trim();
 
     if (s.contains('再见') || s.contains('拜拜') || s.contains('明天见') || s.contains('dadah')) {
@@ -273,21 +435,16 @@ class SpeechGeminiService {
           'Pinyin: Tài bàng le! Nà nǐ jīntiān xiǎng liáo shénme? Kěyǐ wèn wǒ hē chá, tiānqì huòzhě jiàqian.\n'
           'Arti: Hebat! Kamu mau ngobrol soal apa hari ini? Bisa tanya soal minum teh, cuaca, atau harga.';
     }
-    if (s.contains('没有') || s.contains('没去') || s.contains('不是') || s.contains('不会') || s.contains('不忙')) {
-      return '没关系！我们练习得越多，说得就越流利。现在你想学哪一句？\n'
-          'Pinyin: Méi guānxi! Wǒmen liànxí de yuè duō, shuō de jiù yuè liúlì. Xiànzài nǐ xiǎng xué nǎ yí jù?\n'
-          'Arti: Tidak masalah! Semakin sering berlatih, semakin lancar. Sekarang mau latihan kalimat yang mana?';
-    }
     if (s.contains('天气') || s.contains('冷') || s.contains('热') || s.contains('下雨')) {
       return '今天天气不错，既不太冷也不太热，很适合学习！\n'
           'Pinyin: Jīntiān tiānqì búcuò, jì bú tài lěng yě bú tài rè, hěn shìhé xuéxí!\n'
           'Arti: Cuaca hari ini bagus, tidak terlalu dingin dan tidak terlalu panas, cocok buat belajar!';
     }
 
-    if (targetHsk >= 3) {
-      return '我听到了你的话，说得很好！既然你在练习 HSK $targetHsk，试试用“因为…所以…”或者“虽然…但是…”造一个句子吧！\n'
+    if (targetLevel >= 3) {
+      return '我听到了你的话，说得很好！既然你在练习 HSK $targetLevel，试试用“因为…所以…”或者“虽然…但是…”造一个句子吧！\n'
           'Pinyin: Wǒ tīngdào le nǐ de huà, shuō de hěn hǎo! Shìshi yòng "yīnwèi... suǒyǐ..." zào yígè jùzi ba!\n'
-          'Arti: Saya dengar ucapanmu ("$input"), bagus! Karena kamu latihan HSK $targetHsk, coba buat 1 kalimat pakai "yīnwèi... suǒyǐ..."!';
+          'Arti: Saya dengar ucapanmu ("$input"), bagus! Karena kamu latihan HSK $targetLevel, coba buat 1 kalimat pakai "yīnwèi... suǒyǐ..."!';
     }
     return '我听到了：“$input”。很棒！你也可以试着问我：“你叫什么名字？”或者说：“我想喝茶。”\n'
         'Pinyin: Wǒ tīngdào le: "$input". Hěn bàng! Nǐ kěyǐ wèn wǒ: "Nǐ jiào shénme míngzi?" huòzhě "Wǒ xiǎng hē chá."\n'
