@@ -1,35 +1,80 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'data/german_data.dart';
 import 'data/mandarin_data.dart';
 import 'services/speech_gemini_service.dart';
 
-void main() {
+void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MandarinTutorApp());
+  await SpeechGeminiService.instance.initLanguage();
+  runApp(const PolyglotTutorApp());
 }
 
-class MandarinTutorApp extends StatelessWidget {
-  const MandarinTutorApp({super.key});
+class AppCurriculum {
+  static int maxLevel(String lang) => lang == 'de' ? 5 : 4;
+
+  static String levelName(String lang, int level) =>
+      lang == 'de' ? GermanData.levelName(level) : MandarinData.levelName(level);
+
+  static String shortLevel(String lang, int level) {
+    if (level == 0) return 'Level 0';
+    if (lang == 'de') {
+      const tags = ['', 'A1', 'A2', 'B1', 'B2', 'C1'];
+      return (level >= 1 && level < tags.length) ? tags[level] : 'L$level';
+    }
+    return 'HSK $level';
+  }
+
+  static List<CurriculumUnit> allUnits(String lang) =>
+      lang == 'de' ? GermanData.units : MandarinData.units;
+
+  static List<CurriculumUnit> unitsForLevel(String lang, int level) =>
+      lang == 'de' ? GermanData.unitsForLevel(level) : MandarinData.unitsForLevel(level);
+
+  static List<CurriculumItem> itemsForLevel(String lang, int level) =>
+      lang == 'de' ? GermanData.itemsForLevel(level) : MandarinData.itemsForLevel(level);
+
+  static List<QuizQuestion> quizzesForLevel(String lang, int level) =>
+      (lang == 'de' ? GermanData.levelQuizzes : MandarinData.levelQuizzes)
+          .where((q) => q.level == level)
+          .toList();
+
+  static List<RoleplayScenario> scenarios(String lang) =>
+      lang == 'de' ? GermanData.roleplayScenarios : MandarinData.roleplayScenarios;
+
+  static Color accentColor(String lang) =>
+      lang == 'de' ? const Color(0xFF1565C0) : const Color(0xFFC62828);
+}
+
+class PolyglotTutorApp extends StatelessWidget {
+  const PolyglotTutorApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Nihao Tutor HSK 1-4',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFC62828),
-          brightness: Brightness.light,
-        ),
-      ),
-      home: const HomeShell(),
+    return ValueListenableBuilder<String>(
+      valueListenable: SpeechGeminiService.instance.langNotifier,
+      builder: (context, lang, _) {
+        return MaterialApp(
+          title: 'Nihao & Hallo Tutor',
+          debugShowCheckedModeBanner: false,
+          theme: ThemeData(
+            useMaterial3: true,
+            colorScheme: ColorScheme.fromSeed(
+              seedColor: AppCurriculum.accentColor(lang),
+              brightness: Brightness.light,
+            ),
+          ),
+          home: HomeShell(lang: lang),
+        );
+      },
     );
   }
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  final String lang;
+
+  const HomeShell({super.key, required this.lang});
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -38,18 +83,51 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int _currentIndex = 0;
 
-  final List<Widget> _pages = const [
-    FoundationPage(),
-    ReadingPage(),
-    SpeakingPage(),
-    AiTutorPage(),
-    SettingsPage(),
-  ];
-
   @override
   Widget build(BuildContext context) {
+    final pages = [
+      CurriculumRoadmapPage(lang: widget.lang),
+      ReadingPage(lang: widget.lang),
+      SpeakingPage(lang: widget.lang),
+      AiTutorPage(lang: widget.lang),
+      SettingsPage(lang: widget.lang),
+    ];
+
     return Scaffold(
-      body: SafeArea(child: _pages[_currentIndex]),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 8),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                border: Border(bottom: BorderSide(color: Colors.grey.shade300)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.translate, size: 20, color: AppCurriculum.accentColor(widget.lang)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.lang == 'de' ? 'Jerman (0–C1)' : 'Mandarin (0–HSK 4)',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                  ),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'zh', label: Text('🇨🇳 Mandarin')),
+                      ButtonSegment(value: 'de', label: Text('🇩🇪 Jerman')),
+                    ],
+                    selected: {widget.lang},
+                    onSelectionChanged: (s) => SpeechGeminiService.instance.setLanguage(s.first),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(child: pages[_currentIndex]),
+          ],
+        ),
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (i) {
@@ -57,8 +135,8 @@ class _HomeShellState extends State<HomeShell> {
           setState(() => _currentIndex = i);
         },
         destinations: const [
-          NavigationDestination(icon: Icon(Icons.abc), label: 'Dasar'),
-          NavigationDestination(icon: Icon(Icons.menu_book), label: 'HSK 1-4'),
+          NavigationDestination(icon: Icon(Icons.route), label: 'Kurikulum'),
+          NavigationDestination(icon: Icon(Icons.menu_book), label: 'Reading'),
           NavigationDestination(icon: Icon(Icons.mic), label: 'Speaking'),
           NavigationDestination(icon: Icon(Icons.smart_toy), label: 'AI Bot'),
           NavigationDestination(icon: Icon(Icons.settings), label: 'Pengaturan'),
@@ -69,195 +147,637 @@ class _HomeShellState extends State<HomeShell> {
 }
 
 // =======================================================
-// TAB 1: LEVEL 0 (PINYIN, 4 NADA, & KUIS NADA OFFLINE)
+// TAB 1: PETA KURIKULUM & PROGRESI (MANDARIN 0-HSK4 / JERMAN 0-C1)
 // =======================================================
-class FoundationPage extends StatefulWidget {
-  const FoundationPage({super.key});
+class CurriculumRoadmapPage extends StatefulWidget {
+  final String lang;
+
+  const CurriculumRoadmapPage({super.key, required this.lang});
 
   @override
-  State<FoundationPage> createState() => _FoundationPageState();
+  State<CurriculumRoadmapPage> createState() => _CurriculumRoadmapPageState();
 }
 
-class _FoundationPageState extends State<FoundationPage> with SingleTickerProviderStateMixin {
-  late TabController _tabController;
+class _CurriculumRoadmapPageState extends State<CurriculumRoadmapPage> {
   final _svc = SpeechGeminiService.instance;
-  late ToneItem _quizTarget;
-  String _quizFeedback = 'Tekan "Putar Suara", lalu tebak nada yang kamu dengar.';
+  Set<String> _completedUnits = {};
+  Set<int> _passedExams = {};
+  bool _freeMode = false;
 
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 3, vsync: this);
-    _nextToneQuiz();
+    _loadState();
   }
 
-  void _nextToneQuiz() {
-    final items = MandarinData.toneItems;
-    _quizTarget = items[Random().nextInt(items.length)];
-    _quizFeedback = 'Tekan "Putar Suara", lalu pilih nada yang terdengar.';
+  @override
+  void didUpdateWidget(covariant CurriculumRoadmapPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lang != widget.lang) {
+      _loadState();
+    }
+  }
+
+  Future<void> _loadState() async {
+    final u = await _svc.getCompletedUnits();
+    final e = await _svc.getPassedExams(widget.lang);
+    final f = await _svc.getFreeMode();
+    if (!mounted) return;
+    setState(() {
+      _completedUnits = u;
+      _passedExams = e;
+      _freeMode = f;
+    });
+  }
+
+  bool _isLevelUnlocked(int level) {
+    if (level == 0 || _freeMode) return true;
+    if (!_isLevelUnlocked(level - 1)) return false;
+    final prevUnits = AppCurriculum.unitsForLevel(widget.lang, level - 1);
+    final prevDone = prevUnits.where((u) => _completedUnits.contains(u.id)).length;
+    return _passedExams.contains(level - 1) || prevDone >= (prevUnits.length * 0.5).ceil();
+  }
+
+  Future<void> _openUnit(CurriculumUnit unit, bool unlocked) async {
+    if (!unlocked) {
+      final prevLabel = AppCurriculum.shortLevel(widget.lang, unit.level - 1);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Selesaikan ≥50% unit $prevLabel atau lulus Ujian $prevLabel untuk membuka (atau aktifkan Mode Bebas di Pengaturan).',
+          ),
+        ),
+      );
+      return;
+    }
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => UnitStudyPage(unit: unit, lang: widget.lang)),
+    );
+    await _loadState();
+  }
+
+  Future<void> _openLevelQuiz(int level) async {
+    final questions = AppCurriculum.quizzesForLevel(widget.lang, level);
+    final label = AppCurriculum.shortLevel(widget.lang, level);
+    final passed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _LevelQuizDialog(levelLabel: label, questions: questions),
+    );
+    if (passed == true) {
+      await _svc.markExamPassed(widget.lang, level);
+      await _loadState();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('🎉 Selamat! Kamu lulus Ujian $label. Level berikutnya terbuka!')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final units = AppCurriculum.allUnits(widget.lang);
+    final totalUnits = units.length;
+    final totalDone = units.where((u) => _completedUnits.contains(u.id)).length;
+    final maxLvl = AppCurriculum.maxLevel(widget.lang);
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Expanded(
+              child: Text(
+                widget.lang == 'de' ? 'Peta Belajar Jerman (0–C1)' : 'Peta Belajar Mandarin (0–HSK 4)',
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+              ),
+            ),
+            Chip(
+              avatar: Icon(Icons.emoji_events, size: 16, color: AppCurriculum.accentColor(widget.lang)),
+              label: Text('$totalDone/$totalUnits Unit'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        LinearProgressIndicator(
+          value: totalUnits == 0 ? 0 : totalDone / totalUnits,
+          minHeight: 8,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          color: Colors.amber.shade50,
+          child: const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text(
+              '📌 Cara Belajar: Ketuk unit dari Level 0 berurutan ke bawah. Di dalam tiap unit ada Instruksi, Reading, Listening, dan Speaking!',
+              style: TextStyle(fontSize: 13),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        for (int lvl = 0; lvl <= maxLvl; lvl++) ...[
+          _buildLevelSection(lvl),
+          const SizedBox(height: 12),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLevelSection(int lvl) {
+    final levelUnits = AppCurriculum.unitsForLevel(widget.lang, lvl);
+    final doneCount = levelUnits.where((u) => _completedUnits.contains(u.id)).length;
+    final unlocked = _isLevelUnlocked(lvl);
+    final examPassed = _passedExams.contains(lvl);
+    final accent = AppCurriculum.accentColor(widget.lang);
+    final shortLvl = AppCurriculum.shortLevel(widget.lang, lvl);
+
+    return Card(
+      elevation: unlocked ? 2 : 0,
+      color: unlocked ? null : Colors.grey.shade100,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(unlocked ? Icons.lock_open : Icons.lock, size: 20, color: unlocked ? accent : Colors.grey),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(AppCurriculum.levelName(widget.lang, lvl),
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                ),
+                Text('$doneCount/${levelUnits.length}',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
+              ],
+            ),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(
+              value: levelUnits.isEmpty ? 0 : doneCount / levelUnits.length,
+              minHeight: 5,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            const SizedBox(height: 10),
+            ...levelUnits.map((u) {
+              final isDone = _completedUnits.contains(u.id);
+              return Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                decoration: BoxDecoration(
+                  color: isDone ? Colors.green.shade50 : (unlocked ? Colors.white : Colors.grey.shade200),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: isDone ? Colors.green.shade300 : Colors.grey.shade300),
+                ),
+                child: ListTile(
+                  dense: true,
+                  leading: CircleAvatar(
+                    radius: 16,
+                    backgroundColor: isDone ? Colors.green : (unlocked ? accent.withAlpha(28) : Colors.grey.shade300),
+                    child: Icon(
+                      isDone ? Icons.check : (unlocked ? Icons.play_arrow : Icons.lock),
+                      size: 18,
+                      color: isDone ? Colors.white : (unlocked ? accent : Colors.grey),
+                    ),
+                  ),
+                  title: Text('${u.code}: ${u.title}',
+                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
+                  subtitle: Text('${u.focus} • ${u.items.length} materi',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => _openUnit(u, unlocked),
+                ),
+              );
+            }),
+            if (unlocked)
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  onPressed: () => _openLevelQuiz(lvl),
+                  icon: Icon(examPassed ? Icons.verified : Icons.quiz, size: 18),
+                  label: Text(examPassed ? 'Ujian $shortLvl Lulus' : 'Ujian $shortLvl'),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// =======================================================
+// HALAMAN DETAIL UNIT (INSTRUKSI + READING + LISTENING + SPEAKING)
+// =======================================================
+class UnitStudyPage extends StatefulWidget {
+  final CurriculumUnit unit;
+  final String lang;
+
+  const UnitStudyPage({super.key, required this.unit, required this.lang});
+
+  @override
+  State<UnitStudyPage> createState() => _UnitStudyPageState();
+}
+
+class _UnitStudyPageState extends State<UnitStudyPage> with SingleTickerProviderStateMixin {
+  late TabController _tabCtrl;
+  final _svc = SpeechGeminiService.instance;
+
+  bool _isDone = false;
+  bool _showGuide = true;
+  bool _showMeaning = true;
+
+  late CurriculumItem _listenTarget;
+  late List<CurriculumItem> _listenOptions;
+  String _listenFeedback = 'Tekan "Putar Audio Soal", lalu pilih arti yang tepat!';
+  int _listenCorrect = 0;
+  int _listenAttempts = 0;
+
+  int _speakIdx = 0;
+  String _recognized = '';
+  String _speakStatus = 'Tekan Mic dan ucapkan kata/kalimat di atas.';
+  bool _isListening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 3, vsync: this);
+    _loadCompletion();
+    _nextListenQuestion();
+  }
+
+  Future<void> _loadCompletion() async {
+    final done = await _svc.getCompletedUnits();
+    if (mounted) setState(() => _isDone = done.contains(widget.unit.id));
+  }
+
+  void _nextListenQuestion() {
+    final all = List<CurriculumItem>.from(widget.unit.items);
+    all.shuffle();
+    _listenTarget = all.first;
+    _listenOptions = all.take(min(4, all.length)).toList()..shuffle();
+    _listenFeedback = 'Tekan "Putar Audio Soal", lalu pilih jawaban yang cocok.';
+  }
+
+  Future<void> _toggleUnitMic() async {
+    if (_isListening) {
+      await _svc.stopListening();
+      if (mounted) setState(() => _isListening = false);
+      return;
+    }
+    final targetItem = widget.unit.items[_speakIdx];
+    final langName = widget.lang == 'de' ? 'Jerman' : 'Mandarin';
+    setState(() {
+      _recognized = '';
+      _speakStatus = 'Mendengarkan $langName... ucapkan "${targetItem.hanzi}"';
+      _isListening = true;
+    });
+    await _svc.startListening(
+      lang: widget.lang,
+      onResult: (words, isFinal) {
+        if (!mounted) return;
+        setState(() {
+          _recognized = words;
+          if (isFinal) {
+            _isListening = false;
+            final pct = (_svc.calculateMatch(targetItem.hanzi, words, widget.lang) * 100).round();
+            if (pct >= 80) {
+              _speakStatus = '🎉 Mantap! Kecocokan: $pct%';
+            } else if (pct >= 40) {
+              _speakStatus = '👍 Lumayan ($pct%). Ulangi lagi agar lebih jelas!';
+            } else {
+              _speakStatus = '🔄 Belum pas ($pct%). Putar contoh suaranya dulu.';
+            }
+          }
+        });
+      },
+      onStatus: (s) {
+        if (mounted && (s == 'done' || s == 'notListening')) setState(() => _isListening = false);
+      },
+      onError: (e) {
+        if (mounted) {
+          setState(() {
+            _isListening = false;
+            _speakStatus = 'Info Mic: $e';
+          });
+        }
+      },
+    );
   }
 
   @override
   void dispose() {
-    _tabController.dispose();
+    _svc.stopSpeaking();
+    _tabCtrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final initials = MandarinData.pinyinItems.where((e) => e.category == 'Initial').toList();
-    final finals = MandarinData.pinyinItems.where((e) => e.category == 'Final').toList();
-
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Row(
-            children: [
-              const Icon(Icons.school, color: Color(0xFFC62828)),
-              const SizedBox(width: 8),
-              Text('Level 0: Pinyin & Nada', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-            ],
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.unit.code),
+        actions: [
+          TextButton.icon(
+            onPressed: () async {
+              await _svc.toggleCompletedUnit(widget.unit.id);
+              await _loadCompletion();
+            },
+            icon: Icon(_isDone ? Icons.check_circle : Icons.check_circle_outline,
+                color: _isDone ? Colors.green : null),
+            label: Text(_isDone ? 'Selesai' : 'Tandai Selesai'),
           ),
-        ),
-        TabBar(
-          controller: _tabController,
+        ],
+        bottom: TabBar(
+          controller: _tabCtrl,
           tabs: const [
-            Tab(text: 'Konsonan'),
-            Tab(text: 'Vokal'),
-            Tab(text: '4 Nada & Kuis'),
+            Tab(icon: Icon(Icons.menu_book), text: 'Materi & Baca'),
+            Tab(icon: Icon(Icons.headphones), text: 'Listening'),
+            Tab(icon: Icon(Icons.mic), text: 'Speaking'),
           ],
         ),
-        Expanded(
-          child: TabBarView(
-            controller: _tabController,
-            children: [
-              _buildPinyinList(initials),
-              _buildPinyinList(finals),
-              _buildTonesTab(),
-            ],
+      ),
+      body: TabBarView(
+        controller: _tabCtrl,
+        children: [
+          _buildMaterialsTab(),
+          _buildListeningTab(),
+          _buildSpeakingTab(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMaterialsTab() {
+    final accent = AppCurriculum.accentColor(widget.lang);
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Text(widget.unit.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const SizedBox(height: 8),
+        Card(
+          color: Colors.amber.shade50,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('📋 Instruksi Cara Mempelajari Unit Ini:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+                const SizedBox(height: 6),
+                Text(widget.unit.instruction, style: const TextStyle(fontSize: 13)),
+              ],
+            ),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _buildPinyinList(List<PinyinItem> items) {
-    return ListView.builder(
-      padding: const EdgeInsets.all(12),
-      itemCount: items.length,
-      itemBuilder: (context, i) {
-        final item = items[i];
-        return Card(
-          margin: const EdgeInsets.only(bottom: 10),
-          child: ListTile(
-            leading: CircleAvatar(
-              backgroundColor: Colors.red.shade50,
-              child: Text(item.symbol, style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFC62828))),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            FilterChip(
+              label: Text(widget.lang == 'de' ? 'Tampilkan Pelafalan' : 'Tampilkan Pinyin'),
+              selected: _showGuide,
+              onSelected: (v) => setState(() => _showGuide = v),
             ),
-            title: Text('${item.exampleHanzi} (${item.examplePinyin}) — ${item.meaning}',
-                style: const TextStyle(fontWeight: FontWeight.w600)),
-            subtitle: Text(item.soundGuide),
-            trailing: IconButton(
-              icon: const Icon(Icons.volume_up, color: Color(0xFFC62828)),
-              onPressed: () => _svc.speak(item.exampleHanzi, slow: true),
+            const SizedBox(width: 8),
+            FilterChip(
+              label: const Text('Tampilkan Arti'),
+              selected: _showMeaning,
+              onSelected: (v) => setState(() => _showMeaning = v),
             ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildTonesTab() {
-    return ListView(
-      padding: const EdgeInsets.all(12),
-      children: [
-        ...MandarinData.toneItems.map((t) => Card(
+          ],
+        ),
+        const SizedBox(height: 8),
+        ...widget.unit.items.map((item) => Card(
               margin: const EdgeInsets.only(bottom: 10),
               child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('${t.name}  [${t.contour}]', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                          const SizedBox(height: 4),
-                          Text('Contoh: ${t.exampleHanzi} (${t.examplePinyin}) = ${t.meaning}',
-                              style: const TextStyle(color: Color(0xFFC62828), fontWeight: FontWeight.w600)),
-                          const SizedBox(height: 4),
-                          Text(t.description, style: const TextStyle(fontSize: 13)),
-                        ],
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(item.hanzi,
+                              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                        ),
+                        IconButton(
+                          tooltip: 'Suara Normal',
+                          icon: Icon(Icons.volume_up, color: accent),
+                          onPressed: () => _svc.speak(item.hanzi, lang: widget.lang),
+                        ),
+                        IconButton(
+                          tooltip: 'Suara Pelan',
+                          icon: const Icon(Icons.slow_motion_video, color: Colors.orange),
+                          onPressed: () => _svc.speak(item.hanzi, slow: true, lang: widget.lang),
+                        ),
+                      ],
                     ),
-                    IconButton(
-                      icon: const Icon(Icons.volume_up, size: 30, color: Color(0xFFC62828)),
-                      onPressed: () => _svc.speak(t.exampleHanzi, slow: true),
+                    if (_showGuide)
+                      Text(item.pinyin, style: TextStyle(fontSize: 14, color: accent, fontWeight: FontWeight.w600)),
+                    if (_showMeaning)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text('Arti: ${item.meaning}', style: const TextStyle(fontWeight: FontWeight.w500)),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text('💡 ${item.guide}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
                     ),
                   ],
                 ),
               ),
             )),
-        const Divider(height: 24),
+        const SizedBox(height: 8),
+        FilledButton.icon(
+          onPressed: () async {
+            await _svc.markUnitCompleted(widget.unit.id);
+            await _loadCompletion();
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text('✅ ${widget.unit.code} ditandai selesai!')),
+            );
+          },
+          icon: Icon(_isDone ? Icons.verified : Icons.check),
+          label: Text(_isDone ? 'Unit Sudah Selesai ✓' : 'Selesaikan Unit Ini'),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListeningTab() {
+    final accent = AppCurriculum.accentColor(widget.lang);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
         Card(
-          color: Colors.amber.shade50,
+          color: accent.withAlpha(20),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('🎧 Mini Kuis Tebak Nada (Offline)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                const SizedBox(height: 8),
-                Text(_quizFeedback),
-                const SizedBox(height: 12),
                 Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    ElevatedButton.icon(
-                      onPressed: () => _svc.speak(_quizTarget.exampleHanzi, slow: true),
-                      icon: const Icon(Icons.play_arrow),
-                      label: const Text('Putar Suara'),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: () => setState(() => _nextToneQuiz()),
-                      child: const Text('Soal Baru'),
-                    ),
+                    const Text('🎧 Latihan Mendengar (Offline)',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+                    Text('Benar: $_listenCorrect/$_listenAttempts',
+                        style: TextStyle(fontWeight: FontWeight.bold, color: accent)),
                   ],
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
+                Text(_listenFeedback),
+                const SizedBox(height: 14),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
-                  children: MandarinData.toneItems.map((t) {
-                    return ActionChip(
-                      label: Text(t.toneNumber == 0 ? 'Netral' : 'Nada ${t.toneNumber}'),
-                      onPressed: () {
-                        setState(() {
-                          if (t.toneNumber == _quizTarget.toneNumber) {
-                            _quizFeedback = '✅ Benar! Itu ${_quizTarget.name}: ${_quizTarget.exampleHanzi} (${_quizTarget.examplePinyin}) = ${_quizTarget.meaning}.';
-                          } else {
-                            _quizFeedback = '❌ Kurang tepat. Dengarkan lagi konturnya!';
-                          }
-                        });
-                      },
-                    );
-                  }).toList(),
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => _svc.speak(_listenTarget.hanzi, lang: widget.lang),
+                      icon: const Icon(Icons.play_arrow),
+                      label: const Text('Putar Audio Soal'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () => _svc.speak(_listenTarget.hanzi, slow: true, lang: widget.lang),
+                      icon: const Icon(Icons.slow_motion_video),
+                      label: const Text('Putar Pelan'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => setState(() => _nextListenQuestion()),
+                      child: const Text('Soal Baru'),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
         ),
+        const SizedBox(height: 16),
+        const Text('Pilih arti yang sesuai dengan audio yang kamu dengar:',
+            style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 10),
+        ..._listenOptions.map((opt) => Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: ListTile(
+                title: Text(opt.meaning, style: const TextStyle(fontWeight: FontWeight.bold)),
+                subtitle: Text(opt.pinyin),
+                trailing: const Icon(Icons.touch_app),
+                onTap: () {
+                  setState(() {
+                    _listenAttempts++;
+                    if (opt.id == _listenTarget.id) {
+                      _listenCorrect++;
+                      _listenFeedback = '✅ Benar! Jawabannya "${_listenTarget.hanzi}" = ${_listenTarget.meaning}.';
+                    } else {
+                      _listenFeedback = '❌ Kurang tepat. Itu tadi arti dari "${opt.hanzi}", coba putar soalnya lagi!';
+                    }
+                  });
+                },
+              ),
+            )),
       ],
+    );
+  }
+
+  Widget _buildSpeakingTab() {
+    final item = widget.unit.items[_speakIdx];
+    final accent = AppCurriculum.accentColor(widget.lang);
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Latihan Speaking (${_speakIdx + 1}/${widget.unit.items.length})',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+          const SizedBox(height: 10),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                children: [
+                  Text(item.hanzi, textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Text(item.pinyin, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: accent)),
+                  const SizedBox(height: 6),
+                  Text(item.meaning, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15)),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () => _svc.speak(item.hanzi, lang: widget.lang),
+                        icon: const Icon(Icons.volume_up),
+                        label: const Text('Dengar Normal'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _svc.speak(item.hanzi, slow: true, lang: widget.lang),
+                        icon: const Icon(Icons.slow_motion_video),
+                        label: const Text('Pelan'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Center(
+            child: FloatingActionButton.large(
+              heroTag: 'unit_speak_mic',
+              backgroundColor: _isListening ? Colors.red : accent,
+              foregroundColor: Colors.white,
+              onPressed: _toggleUnitMic,
+              child: Icon(_isListening ? Icons.stop : Icons.mic, size: 36),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Card(
+            color: Colors.grey.shade100,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Yang terdengar HP:', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                  Text(_recognized.isEmpty ? '...' : _recognized,
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Text(_speakStatus, style: const TextStyle(fontSize: 13)),
+                ],
+              ),
+            ),
+          ),
+          const Spacer(),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              ElevatedButton.icon(
+                onPressed: _speakIdx > 0 ? () => setState(() { _speakIdx--; _recognized = ''; }) : null,
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Sebelumnya'),
+              ),
+              ElevatedButton.icon(
+                onPressed: _speakIdx < widget.unit.items.length - 1
+                    ? () => setState(() { _speakIdx++; _recognized = ''; })
+                    : null,
+                icon: const Icon(Icons.arrow_forward),
+                label: const Text('Berikutnya'),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
 
 // =======================================================
-// TAB 2: READING & PROGRESI HSK 1 - HSK 4 + UJIAN LEVEL
+// TAB 2: READING CEPAT (SEMUA LEVEL)
 // =======================================================
 class ReadingPage extends StatefulWidget {
-  const ReadingPage({super.key});
+  final String lang;
+
+  const ReadingPage({super.key, required this.lang});
 
   @override
   State<ReadingPage> createState() => _ReadingPageState();
@@ -266,10 +786,11 @@ class ReadingPage extends StatefulWidget {
 class _ReadingPageState extends State<ReadingPage> {
   final _svc = SpeechGeminiService.instance;
   int _selectedLevel = 1;
-  bool _showPinyin = true;
+  bool _showGuide = true;
   bool _showMeaning = true;
   bool _freeMode = false;
   Set<String> _mastered = {};
+  Set<String> _completedUnits = {};
   Set<int> _passedExams = {};
 
   @override
@@ -278,50 +799,44 @@ class _ReadingPageState extends State<ReadingPage> {
     _loadState();
   }
 
+  @override
+  void didUpdateWidget(covariant ReadingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lang != widget.lang) {
+      _selectedLevel = 1;
+      _loadState();
+    }
+  }
+
   Future<void> _loadState() async {
     final ids = await _svc.getMasteredIds();
-    final exams = await _svc.getPassedExams();
+    final units = await _svc.getCompletedUnits();
+    final exams = await _svc.getPassedExams(widget.lang);
     final free = await _svc.getFreeMode();
     if (!mounted) return;
     setState(() {
       _mastered = ids;
+      _completedUnits = units;
       _passedExams = exams;
       _freeMode = free;
     });
   }
 
   bool _isLevelUnlocked(int level) {
-    if (level == 1 || _freeMode) return true;
+    if (level == 0 || _freeMode) return true;
     if (!_isLevelUnlocked(level - 1)) return false;
-    final prevLessons = MandarinData.readingLessons.where((e) => e.hskLevel == level - 1).toList();
-    final prevDone = prevLessons.where((e) => _mastered.contains(e.id)).length;
-    final passedPrev = _passedExams.contains(level - 1);
-    return passedPrev || prevDone >= (prevLessons.length * 0.5).ceil();
-  }
-
-  Future<void> _openLevelQuiz(int level) async {
-    final questions = MandarinData.levelQuizzes.where((q) => q.hskLevel == level).toList();
-    final passed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _LevelQuizDialog(hskLevel: level, questions: questions),
-    );
-    if (passed == true) {
-      await _svc.markExamPassed(level);
-      await _loadState();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('🎉 Selamat! Kamu lulus Ujian HSK $level. Level berikutnya terbuka!')),
-      );
-    }
+    final prevUnits = AppCurriculum.unitsForLevel(widget.lang, level - 1);
+    final prevDone = prevUnits.where((u) => _completedUnits.contains(u.id)).length;
+    return _passedExams.contains(level - 1) || prevDone >= (prevUnits.length * 0.5).ceil();
   }
 
   @override
   Widget build(BuildContext context) {
-    final levelLessons = MandarinData.readingLessons.where((e) => e.hskLevel == _selectedLevel).toList();
-    final levelDone = levelLessons.where((e) => _mastered.contains(e.id)).length;
-    final totalDone = _mastered.length;
-    final totalAll = MandarinData.readingLessons.length;
+    final items = AppCurriculum.itemsForLevel(widget.lang, _selectedLevel);
+    final allItems = AppCurriculum.allUnits(widget.lang).expand((u) => u.items).toList();
+    final doneCount = allItems.where((i) => _mastered.contains(i.id)).length;
+    final maxLvl = AppCurriculum.maxLevel(widget.lang);
+    final accent = AppCurriculum.accentColor(widget.lang);
 
     return Column(
       children: [
@@ -333,31 +848,29 @@ class _ReadingPageState extends State<ReadingPage> {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Text('Kurikulum HSK 1–4', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
-                  Chip(label: Text('$totalDone/$totalAll Total')),
+                  Text(
+                    widget.lang == 'de' ? 'Reading (0–C1)' : 'Reading (0–HSK 4)',
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  Chip(label: Text('$doneCount/${allItems.length} Hafal')),
                 ],
               ),
-              const SizedBox(height: 6),
-              LinearProgressIndicator(value: totalAll == 0 ? 0 : totalDone / totalAll, minHeight: 7, borderRadius: BorderRadius.circular(8)),
-              const SizedBox(height: 10),
+              const SizedBox(height: 8),
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 child: Row(
-                  children: [1, 2, 3, 4].map((lvl) {
+                  children: [for (int lvl = 0; lvl <= maxLvl; lvl++) lvl].map((lvl) {
                     final unlocked = _isLevelUnlocked(lvl);
-                    final selected = _selectedLevel == lvl;
                     return Padding(
                       padding: const EdgeInsets.only(right: 8),
                       child: ChoiceChip(
                         avatar: Icon(unlocked ? Icons.lock_open : Icons.lock, size: 16),
-                        label: Text('HSK $lvl'),
-                        selected: selected,
+                        label: Text(AppCurriculum.shortLevel(widget.lang, lvl)),
+                        selected: _selectedLevel == lvl,
                         onSelected: (_) {
                           if (!unlocked) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Kuasai ≥50% HSK ${lvl - 1} atau lulus Ujian HSK ${lvl - 1} untuk membuka (atau aktifkan Mode Bebas di Pengaturan).'),
-                              ),
+                              SnackBar(content: Text('Selesaikan ${AppCurriculum.shortLevel(widget.lang, lvl - 1)} dulu atau aktifkan Mode Bebas di Pengaturan.')),
                             );
                             return;
                           }
@@ -371,26 +884,10 @@ class _ReadingPageState extends State<ReadingPage> {
               const SizedBox(height: 6),
               Row(
                 children: [
-                  Expanded(
-                    child: Text(
-                      '${MandarinData.levelTitle(_selectedLevel)} ($levelDone/${levelLessons.length})',
-                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                    ),
-                  ),
-                  FilledButton.tonalIcon(
-                    onPressed: () => _openLevelQuiz(_selectedLevel),
-                    icon: Icon(_passedExams.contains(_selectedLevel) ? Icons.verified : Icons.quiz, size: 18),
-                    label: Text(_passedExams.contains(_selectedLevel) ? 'Lulus' : 'Ujian HSK $_selectedLevel'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              Row(
-                children: [
                   FilterChip(
-                    label: const Text('Tampilkan Pinyin'),
-                    selected: _showPinyin,
-                    onSelected: (v) => setState(() => _showPinyin = v),
+                    label: Text(widget.lang == 'de' ? 'Tampilkan Pelafalan' : 'Tampilkan Pinyin'),
+                    selected: _showGuide,
+                    onSelected: (v) => setState(() => _showGuide = v),
                   ),
                   const SizedBox(width: 8),
                   FilterChip(
@@ -406,9 +903,9 @@ class _ReadingPageState extends State<ReadingPage> {
         Expanded(
           child: ListView.builder(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            itemCount: levelLessons.length,
+            itemCount: items.length,
             itemBuilder: (context, i) {
-              final item = levelLessons[i];
+              final item = items[i];
               final isDone = _mastered.contains(item.id);
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -420,26 +917,11 @@ class _ReadingPageState extends State<ReadingPage> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                            decoration: BoxDecoration(color: Colors.red.shade50, borderRadius: BorderRadius.circular(6)),
-                            child: Text(item.grammarTag, style: const TextStyle(fontSize: 11, color: Color(0xFFC62828), fontWeight: FontWeight.bold)),
-                          ),
-                          const Spacer(),
+                          Expanded(child: Text(item.hanzi, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold))),
+                          IconButton(icon: Icon(Icons.volume_up, color: accent), onPressed: () => _svc.speak(item.hanzi, lang: widget.lang)),
+                          IconButton(icon: const Icon(Icons.slow_motion_video, color: Colors.orange), onPressed: () => _svc.speak(item.hanzi, slow: true, lang: widget.lang)),
                           IconButton(
-                            tooltip: 'Dengar Normal',
-                            icon: const Icon(Icons.volume_up, color: Color(0xFFC62828)),
-                            onPressed: () => _svc.speak(item.hanzi),
-                          ),
-                          IconButton(
-                            tooltip: 'Dengar Pelan',
-                            icon: const Icon(Icons.slow_motion_video, color: Colors.orange),
-                            onPressed: () => _svc.speak(item.hanzi, slow: true),
-                          ),
-                          IconButton(
-                            tooltip: 'Tandai Dikuasai',
-                            icon: Icon(isDone ? Icons.check_circle : Icons.check_circle_outline,
-                                color: isDone ? Colors.green : Colors.grey),
+                            icon: Icon(isDone ? Icons.check_circle : Icons.check_circle_outline, color: isDone ? Colors.green : Colors.grey),
                             onPressed: () async {
                               await _svc.toggleMastered(item.id);
                               await _loadState();
@@ -447,13 +929,8 @@ class _ReadingPageState extends State<ReadingPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Text(item.hanzi, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                      if (_showPinyin)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(item.pinyin, style: const TextStyle(fontSize: 15, color: Color(0xFFC62828), fontWeight: FontWeight.w600)),
-                        ),
+                      if (_showGuide)
+                        Text(item.pinyin, style: TextStyle(fontSize: 14, color: accent, fontWeight: FontWeight.w600)),
                       if (_showMeaning)
                         Padding(
                           padding: const EdgeInsets.only(top: 4),
@@ -461,7 +938,7 @@ class _ReadingPageState extends State<ReadingPage> {
                         ),
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text('💡 ${item.note}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
+                        child: Text('💡 ${item.guide}', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
                       ),
                     ],
                   ),
@@ -476,10 +953,10 @@ class _ReadingPageState extends State<ReadingPage> {
 }
 
 class _LevelQuizDialog extends StatefulWidget {
-  final int hskLevel;
+  final String levelLabel;
   final List<QuizQuestion> questions;
 
-  const _LevelQuizDialog({required this.hskLevel, required this.questions});
+  const _LevelQuizDialog({required this.levelLabel, required this.questions});
 
   @override
   State<_LevelQuizDialog> createState() => _LevelQuizDialogState();
@@ -496,13 +973,13 @@ class _LevelQuizDialogState extends State<_LevelQuizDialog> {
     final isLast = _idx == widget.questions.length - 1;
 
     return AlertDialog(
-      title: Text('Ujian HSK ${widget.hskLevel} (${_idx + 1}/${widget.questions.length})'),
+      title: Text('Ujian ${widget.levelLabel} (${_idx + 1}/${widget.questions.length})'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(q.promptHanzi, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            Text(q.promptHanzi, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
             Text(q.promptPinyin, style: const TextStyle(color: Color(0xFFC62828), fontSize: 13)),
             const SizedBox(height: 10),
             Text(q.questionText, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -559,10 +1036,12 @@ class _LevelQuizDialogState extends State<_LevelQuizDialog> {
 }
 
 // =======================================================
-// TAB 3: SPEAKING PRACTICE PER LEVEL HSK 1 - HSK 4
+// TAB 3: SPEAKING DRILL CEPAT (MANDARIN & JERMAN)
 // =======================================================
 class SpeakingPage extends StatefulWidget {
-  const SpeakingPage({super.key});
+  final String lang;
+
+  const SpeakingPage({super.key, required this.lang});
 
   @override
   State<SpeakingPage> createState() => _SpeakingPageState();
@@ -570,25 +1049,27 @@ class SpeakingPage extends StatefulWidget {
 
 class _SpeakingPageState extends State<SpeakingPage> {
   final _svc = SpeechGeminiService.instance;
-  int _hskLevel = 1;
+  int _level = 0;
   int _index = 0;
   String _recognized = '';
-  String _statusMsg = 'Tekan tombol Mic lalu ucapkan kalimat Mandarin di atas.';
+  String _statusMsg = 'Tekan tombol Mic lalu ucapkan kalimat di atas.';
   bool _isListening = false;
 
-  List<LessonPhrase> get _items => MandarinData.readingLessons.where((e) => e.hskLevel == _hskLevel).toList();
-  LessonPhrase get _current => _items[_index];
-
-  double _calculateMatch(String target, String spoken) {
-    final cleanTarget = target.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
-    final cleanSpoken = spoken.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
-    if (cleanTarget.isEmpty || cleanSpoken.isEmpty) return 0.0;
-    int hits = 0;
-    for (int i = 0; i < cleanTarget.length; i++) {
-      if (cleanSpoken.contains(cleanTarget[i])) hits++;
+  @override
+  void didUpdateWidget(covariant SpeakingPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lang != widget.lang) {
+      _svc.stopListening();
+      _level = 0;
+      _index = 0;
+      _recognized = '';
+      _isListening = false;
+      _statusMsg = 'Tekan tombol Mic lalu ucapkan kalimat di atas.';
     }
-    return hits / cleanTarget.length;
   }
+
+  List<CurriculumItem> get _items => AppCurriculum.itemsForLevel(widget.lang, _level);
+  CurriculumItem get _current => _items[_index];
 
   Future<void> _toggleMic() async {
     if (_isListening) {
@@ -596,23 +1077,25 @@ class _SpeakingPageState extends State<SpeakingPage> {
       if (mounted) setState(() => _isListening = false);
       return;
     }
+    final langName = widget.lang == 'de' ? 'Jerman' : 'Mandarin';
     setState(() {
       _recognized = '';
-      _statusMsg = 'Mendengarkan... Silakan bicara dalam Bahasa Mandarin.';
+      _statusMsg = 'Mendengarkan... Silakan bicara dalam Bahasa $langName.';
       _isListening = true;
     });
     await _svc.startListening(
+      lang: widget.lang,
       onResult: (text, isFinal) {
         if (!mounted) return;
         setState(() {
           _recognized = text;
           if (isFinal) {
             _isListening = false;
-            final score = (_calculateMatch(_current.hanzi, text) * 100).round();
+            final score = (_svc.calculateMatch(_current.hanzi, text, widget.lang) * 100).round();
             if (score >= 80) {
               _statusMsg = '🎉 Bagus sekali! Kecocokan: $score%';
             } else if (score >= 40) {
-              _statusMsg = '👍 Lumayan ($score%). Perhatikan nada suaranya!';
+              _statusMsg = '👍 Lumayan ($score%). Perhatikan pelafalannya!';
             } else {
               _statusMsg = '🔄 Belum cocok ($score%). Putar audio dulu lalu coba lagi.';
             }
@@ -620,9 +1103,7 @@ class _SpeakingPageState extends State<SpeakingPage> {
         });
       },
       onStatus: (status) {
-        if (mounted && (status == 'done' || status == 'notListening')) {
-          setState(() => _isListening = false);
-        }
+        if (mounted && (status == 'done' || status == 'notListening')) setState(() => _isListening = false);
       },
       onError: (err) {
         if (mounted) {
@@ -637,6 +1118,9 @@ class _SpeakingPageState extends State<SpeakingPage> {
 
   @override
   Widget build(BuildContext context) {
+    final maxLvl = AppCurriculum.maxLevel(widget.lang);
+    final accent = AppCurriculum.accentColor(widget.lang);
+
     return Padding(
       padding: const EdgeInsets.all(16),
       child: Column(
@@ -649,12 +1133,14 @@ class _SpeakingPageState extends State<SpeakingPage> {
                     style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold)),
               ),
               DropdownButton<int>(
-                value: _hskLevel,
-                items: [1, 2, 3, 4].map((l) => DropdownMenuItem(value: l, child: Text('HSK $l'))).toList(),
+                value: _level,
+                items: [for (int l = 0; l <= maxLvl; l++) l]
+                    .map((l) => DropdownMenuItem(value: l, child: Text(AppCurriculum.shortLevel(widget.lang, l))))
+                    .toList(),
                 onChanged: (v) {
                   if (v != null) {
                     setState(() {
-                      _hskLevel = v;
+                      _level = v;
                       _index = 0;
                       _recognized = '';
                       _statusMsg = 'Tekan tombol Mic untuk berlatih.';
@@ -671,28 +1157,19 @@ class _SpeakingPageState extends State<SpeakingPage> {
               padding: const EdgeInsets.all(18),
               child: Column(
                 children: [
-                  Text('${MandarinData.levelTitle(_hskLevel)} • ${_current.grammarTag}',
-                      style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
+                  Text(AppCurriculum.levelName(widget.lang, _level), style: TextStyle(color: Colors.grey.shade600, fontSize: 12)),
                   const SizedBox(height: 10),
-                  Text(_current.hanzi, textAlign: TextAlign.center, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.bold)),
+                  Text(_current.hanzi, textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 8),
-                  Text(_current.pinyin, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, color: Color(0xFFC62828))),
+                  Text(_current.pinyin, textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: accent)),
                   const SizedBox(height: 6),
                   Text(_current.meaning, textAlign: TextAlign.center, style: const TextStyle(fontSize: 15)),
                   const SizedBox(height: 14),
                   Wrap(
                     spacing: 8,
                     children: [
-                      OutlinedButton.icon(
-                        onPressed: () => _svc.speak(_current.hanzi),
-                        icon: const Icon(Icons.volume_up),
-                        label: const Text('Normal'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => _svc.speak(_current.hanzi, slow: true),
-                        icon: const Icon(Icons.slow_motion_video),
-                        label: const Text('Pelan'),
-                      ),
+                      OutlinedButton.icon(onPressed: () => _svc.speak(_current.hanzi, lang: widget.lang), icon: const Icon(Icons.volume_up), label: const Text('Normal')),
+                      OutlinedButton.icon(onPressed: () => _svc.speak(_current.hanzi, slow: true, lang: widget.lang), icon: const Icon(Icons.slow_motion_video), label: const Text('Pelan')),
                     ],
                   ),
                 ],
@@ -702,7 +1179,8 @@ class _SpeakingPageState extends State<SpeakingPage> {
           const SizedBox(height: 18),
           Center(
             child: FloatingActionButton.large(
-              backgroundColor: _isListening ? Colors.red : const Color(0xFFC62828),
+              heroTag: 'tab_speaking_mic',
+              backgroundColor: _isListening ? Colors.red : accent,
               foregroundColor: Colors.white,
               onPressed: _toggleMic,
               child: Icon(_isListening ? Icons.stop : Icons.mic, size: 36),
@@ -718,7 +1196,7 @@ class _SpeakingPageState extends State<SpeakingPage> {
                 children: [
                   Text('Yang terdengar oleh HP:', style: TextStyle(fontSize: 12, color: Colors.grey.shade700)),
                   const SizedBox(height: 4),
-                  Text(_recognized.isEmpty ? '...' : _recognized, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
+                  Text(_recognized.isEmpty ? '...' : _recognized, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 6),
                   Text(_statusMsg, style: const TextStyle(fontSize: 13)),
                 ],
@@ -748,10 +1226,12 @@ class _SpeakingPageState extends State<SpeakingPage> {
 }
 
 // =======================================================
-// TAB 4: AI BOT ONLINE & OFFLINE SALING VOICE (SPEECH <-> SPEECH)
+// TAB 4: AI BOT ONLINE & OFFLINE SALING VOICE (MANDARIN & JERMAN)
 // =======================================================
 class AiTutorPage extends StatefulWidget {
-  const AiTutorPage({super.key});
+  final String lang;
+
+  const AiTutorPage({super.key, required this.lang});
 
   @override
   State<AiTutorPage> createState() => _AiTutorPageState();
@@ -762,83 +1242,120 @@ class _AiTutorPageState extends State<AiTutorPage> {
   final _onlineCtrl = TextEditingController();
   final _offlineCtrl = TextEditingController();
 
-  bool _onlineMode = false; // Default ke Offline Voice agar langsung siap pakai
-  bool _offlineVoiceChat = true; // true = Voice Chat Bebas, false = Roleplay Terpandu
+  bool _onlineMode = false;
+  bool _offlineVoiceChat = true;
   bool _loading = false;
   bool _isListening = false;
-  int _targetHsk = 1;
+  int _targetLevel = 1;
   int _scenarioIdx = 0;
   int? _stepIdx = 0;
   String _roleplayHint = '';
 
-  final List<Map<String, String>> _onlineMessages = [
-    {
-      'role': 'model',
-      'text': '你好！(Nǐ hǎo!)\nPinyin: Nǐ hǎo!\nArti: Halo!\n\nMode AI Online siap memakai Gemini 3.5 Flash-Lite. Pilih target HSK 1–4 lalu mulai mengobrol!'
-    }
-  ];
-  final List<Map<String, String>> _apiHistory = [];
+  final Map<String, List<Map<String, String>>> _onlineMsgsByLang = {
+    'zh': [
+      {
+        'role': 'model',
+        'text': '你好！(Nǐ hǎo!)\nPinyin: Nǐ hǎo!\nArti: Halo!\n\nMode AI Online Mandarin siap (Gemini 3.5 Flash-Lite). Pilih HSK 1–4 dan mulai ngobrol!'
+      }
+    ],
+    'de': [
+      {
+        'role': 'model',
+        'text': 'Hallo! Wie geht es dir?\nArti: Halo! Apa kabar?\n\nMode AI Online Jerman siap (Gemini 3.5 Flash-Lite). Pilih level A1–C1 dan mulai mengobrol!'
+      }
+    ],
+  };
 
-  final List<Map<String, String>> _offlineMessages = [
-    {
-      'role': 'model',
-      'text': '你好！我是小智。我们开始练习中文对话吧！\n'
-          'Pinyin: Nǐ hǎo! Wǒ shì Xiǎozhì. Wǒmen kāishǐ liànxí Zhōngwén duìhuà ba!\n'
-          'Arti: Halo! Saya Xiaozhi. Ayo mulai latihan ngobrol Mandarin!\n\nTekan tombol Mic di bawah untuk membalas dengan suaramu.'
-    }
-  ];
+  final Map<String, List<Map<String, String>>> _apiHistByLang = {'zh': [], 'de': []};
 
-  // --- Online Gemini Chat ---
+  final Map<String, List<Map<String, String>>> _offlineMsgsByLang = {
+    'zh': [
+      {
+        'role': 'model',
+        'text': '你好！我是小智。我们开始练习中文对话吧！\n'
+            'Pinyin: Nǐ hǎo! Wǒ shì Xiǎozhì. Wǒmen kāishǐ liànxí Zhōngwén duìhuà ba!\n'
+            'Arti: Halo! Saya Xiaozhi. Ayo mulai latihan ngobrol Mandarin!\n\nTekan Mic untuk membalas dengan suara.'
+      }
+    ],
+    'de': [
+      {
+        'role': 'model',
+        'text': 'Hallo! Ich heiße Klara. Lass uns zusammen Deutsch sprechen!\n'
+            'Arti: Halo! Nama saya Klara. Ayo berbicara bahasa Jerman bersama!\n\nTekan Mic di bawah untuk membalas dengan suaramu.'
+      }
+    ],
+  };
+
+  @override
+  void didUpdateWidget(covariant AiTutorPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.lang != widget.lang) {
+      _svc.stopListening();
+      _isListening = false;
+      _scenarioIdx = 0;
+      _stepIdx = 0;
+      _roleplayHint = '';
+      if (_targetLevel > AppCurriculum.maxLevel(widget.lang)) {
+        _targetLevel = AppCurriculum.maxLevel(widget.lang);
+      }
+    }
+  }
+
+  List<Map<String, String>> get _onlineMessages => _onlineMsgsByLang[widget.lang]!;
+  List<Map<String, String>> get _apiHistory => _apiHistByLang[widget.lang]!;
+  List<Map<String, String>> get _offlineMessages => _offlineMsgsByLang[widget.lang]!;
+
   Future<void> _sendToGemini(String text) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || _loading) return;
 
+    final activeLang = widget.lang;
     _onlineCtrl.clear();
     setState(() {
-      _onlineMessages.add({'role': 'user', 'text': trimmed});
+      _onlineMsgsByLang[activeLang]!.add({'role': 'user', 'text': trimmed});
       _loading = true;
     });
 
     try {
       final reply = await _svc.chatWithGemini(
-        apiHistory: _apiHistory,
+        apiHistory: _apiHistByLang[activeLang]!,
         userMessage: trimmed,
-        targetHskLevel: _targetHsk,
+        targetLevel: _targetLevel,
+        lang: activeLang,
       );
       if (!mounted) return;
-      _apiHistory.add({'role': 'user', 'text': trimmed});
-      _apiHistory.add({'role': 'model', 'text': reply});
+      _apiHistByLang[activeLang]!.add({'role': 'user', 'text': trimmed});
+      _apiHistByLang[activeLang]!.add({'role': 'model', 'text': reply});
       setState(() {
-        _onlineMessages.add({'role': 'model', 'text': reply});
+        _onlineMsgsByLang[activeLang]!.add({'role': 'model', 'text': reply});
         _loading = false;
       });
       final firstLine = reply.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
-      if (firstLine.isNotEmpty) _svc.speak(firstLine);
+      if (firstLine.isNotEmpty) _svc.speak(firstLine, lang: activeLang);
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _onlineMessages.add({
+        _onlineMsgsByLang[activeLang]!.add({
           'role': 'model',
-          'text': '⚠️ Mode Online Gagal: $e\n\nTips: Pindah ke tombol "Offline Voice" di atas untuk tetap ngobrol saling suara tanpa internet!'
+          'text': '⚠️ Mode Online Gagal: $e\n\nTips: Pindah ke "Offline" untuk tetap berlatih saling bicara tanpa internet!'
         });
         _loading = false;
       });
     }
   }
 
-  // --- Offline Saling Voice Chat ---
   void _sendOfflineMessage(String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
 
     _offlineCtrl.clear();
-    final reply = _svc.replyOfflineVoice(trimmed, _targetHsk);
+    final reply = _svc.replyOfflineVoice(trimmed, _targetLevel, widget.lang);
     setState(() {
       _offlineMessages.add({'role': 'user', 'text': trimmed});
       _offlineMessages.add({'role': 'model', 'text': reply});
     });
     final firstLine = reply.split('\n').firstWhere((l) => l.trim().isNotEmpty, orElse: () => '');
-    if (firstLine.isNotEmpty) _svc.speak(firstLine);
+    if (firstLine.isNotEmpty) _svc.speak(firstLine, lang: widget.lang);
   }
 
   Future<void> _listenForOnline() async {
@@ -849,6 +1366,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
     }
     setState(() => _isListening = true);
     await _svc.startListening(
+      lang: widget.lang,
       onResult: (words, isFinal) {
         if (!mounted) return;
         _onlineCtrl.text = words;
@@ -874,6 +1392,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
     }
     setState(() => _isListening = true);
     await _svc.startListening(
+      lang: widget.lang,
       onResult: (words, isFinal) {
         if (!mounted) return;
         _offlineCtrl.text = words;
@@ -905,26 +1424,16 @@ class _AiTutorPageState extends State<AiTutorPage> {
       _roleplayHint = 'Mendengarkan jawabanmu...';
     });
     await _svc.startListening(
+      lang: widget.lang,
       onResult: (words, isFinal) {
         if (!mounted) return;
         setState(() => _roleplayHint = 'Terdengar: $words');
         if (isFinal) {
           setState(() => _isListening = false);
-          final cleanSpoken = words.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
-          if (cleanSpoken.isEmpty) {
-            setState(() => _roleplayHint = 'Suara belum terbaca, coba ucapkan lebih jelas atau ketuk pilihan di bawah.');
-            return;
-          }
-          // Cari pilihan yang paling cocok dengan ucapan
           RoleplayOption bestOpt = step.options.first;
           double bestScore = -1;
           for (final opt in step.options) {
-            final target = opt.hanzi.replaceAll(RegExp(r'[^\u4e00-\u9fff]'), '');
-            int hits = 0;
-            for (int i = 0; i < target.length; i++) {
-              if (cleanSpoken.contains(target[i])) hits++;
-            }
-            final sc = target.isEmpty ? 0.0 : hits / target.length;
+            final sc = _svc.calculateMatch(opt.hanzi, words, widget.lang);
             if (sc > bestScore) {
               bestScore = sc;
               bestOpt = opt;
@@ -936,8 +1445,10 @@ class _AiTutorPageState extends State<AiTutorPage> {
               _roleplayHint = '✅ Cocok (${(bestScore * 100).round()}%): ${bestOpt.hanzi}';
             });
             if (bestOpt.nextStepIndex != null) {
-              final nextBot = MandarinData.roleplayScenarios[_scenarioIdx].steps[bestOpt.nextStepIndex!].botHanzi;
-              _svc.speak(nextBot);
+              _svc.speak(
+                AppCurriculum.scenarios(widget.lang)[_scenarioIdx].steps[bestOpt.nextStepIndex!].botHanzi,
+                lang: widget.lang,
+              );
             }
           } else {
             setState(() => _roleplayHint = 'Belum cocok (${(bestScore * 100).round()}%). Coba ulangi atau ketuk kartu balasan.');
@@ -962,6 +1473,9 @@ class _AiTutorPageState extends State<AiTutorPage> {
 
   @override
   Widget build(BuildContext context) {
+    final maxLvl = AppCurriculum.maxLevel(widget.lang);
+    final levelTag = AppCurriculum.shortLevel(widget.lang, _targetLevel);
+
     return Column(
       children: [
         Padding(
@@ -990,10 +1504,12 @@ class _AiTutorPageState extends State<AiTutorPage> {
               const SizedBox(width: 6),
               DropdownButton<int>(
                 isDense: true,
-                value: _targetHsk,
-                items: [1, 2, 3, 4].map((l) => DropdownMenuItem(value: l, child: Text('HSK $l'))).toList(),
+                value: _targetLevel,
+                items: [for (int l = 1; l <= maxLvl; l++) l]
+                    .map((l) => DropdownMenuItem(value: l, child: Text(AppCurriculum.shortLevel(widget.lang, l))))
+                    .toList(),
                 onChanged: (v) {
-                  if (v != null) setState(() => _targetHsk = v);
+                  if (v != null) setState(() => _targetLevel = v);
                 },
               ),
               const Spacer(),
@@ -1001,9 +1517,12 @@ class _AiTutorPageState extends State<AiTutorPage> {
                 ActionChip(
                   avatar: const Icon(Icons.auto_stories, size: 16),
                   label: const Text('+ Bacaan AI'),
-                  onPressed: () => _sendToGemini(
-                    'Buatkan 1 paragraf bacaan pendek Mandarin level HSK $_targetHsk (3-4 kalimat) lengkap dengan Pinyin, arti Bahasa Indonesia, dan 1 pertanyaan pemahaman.',
-                  ),
+                  onPressed: () {
+                    final prompt = widget.lang == 'de'
+                        ? 'Buatkan 1 paragraf bacaan pendek Bahasa Jerman level $levelTag (3-4 kalimat) lengkap dengan artinya dalam Bahasa Indonesia dan 1 pertanyaan pemahaman.'
+                        : 'Buatkan 1 paragraf bacaan pendek Mandarin level $levelTag (3-4 kalimat) lengkap dengan Pinyin, arti Bahasa Indonesia, dan 1 pertanyaan pemahaman.';
+                    _sendToGemini(prompt);
+                  },
                 )
               else
                 SegmentedButton<bool>(
@@ -1028,6 +1547,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
   }
 
   Widget _buildOnlineChat() {
+    final accent = AppCurriculum.accentColor(widget.lang);
     return Column(
       children: [
         Expanded(
@@ -1044,7 +1564,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
                   padding: const EdgeInsets.all(12),
                   constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
                   decoration: BoxDecoration(
-                    color: isUser ? const Color(0xFFC62828) : Colors.grey.shade200,
+                    color: isUser ? accent : Colors.grey.shade200,
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Column(
@@ -1058,8 +1578,8 @@ class _AiTutorPageState extends State<AiTutorPage> {
                             iconSize: 20,
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(),
-                            icon: const Icon(Icons.volume_up, color: Color(0xFFC62828)),
-                            onPressed: () => _svc.speak((m['text'] ?? '').split('\n').first),
+                            icon: Icon(Icons.volume_up, color: accent),
+                            onPressed: () => _svc.speak((m['text'] ?? '').split('\n').first, lang: widget.lang),
                           ),
                         ),
                     ],
@@ -1075,16 +1595,15 @@ class _AiTutorPageState extends State<AiTutorPage> {
           child: Row(
             children: [
               IconButton(
-                icon: Icon(_isListening ? Icons.stop_circle : Icons.mic,
-                    color: _isListening ? Colors.red : const Color(0xFFC62828)),
+                icon: Icon(_isListening ? Icons.stop_circle : Icons.mic, color: _isListening ? Colors.red : accent),
                 onPressed: _listenForOnline,
               ),
               Expanded(
                 child: TextField(
                   controller: _onlineCtrl,
-                  decoration: const InputDecoration(
-                    hintText: 'Ketik / bicara Mandarin atau Indo...',
-                    border: OutlineInputBorder(),
+                  decoration: InputDecoration(
+                    hintText: widget.lang == 'de' ? 'Ketik / bicara Jerman atau Indo...' : 'Ketik / bicara Mandarin atau Indo...',
+                    border: const OutlineInputBorder(),
                     isDense: true,
                   ),
                   onSubmitted: _sendToGemini,
@@ -1100,7 +1619,11 @@ class _AiTutorPageState extends State<AiTutorPage> {
   }
 
   Widget _buildOfflineVoiceChat() {
-    const quickStarters = ['你好', '你叫什么名字？', '我很好，谢谢', '我想喝茶', '这个多少钱？', '再见'];
+    final accent = AppCurriculum.accentColor(widget.lang);
+    final quickStarters = widget.lang == 'de'
+        ? const ['Hallo!', 'Wie heißt du?', 'Mir geht es gut', 'Ich hätte gern Kaffee', 'Wie viel kostet das?', 'Auf Wiedersehen!']
+        : const ['你好', '你叫什么名字？', '我很好，谢谢', '我想喝茶', '这个多少钱？', '再见'];
+
     return Column(
       children: [
         Expanded(
@@ -1117,7 +1640,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
                   padding: const EdgeInsets.all(12),
                   constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.84),
                   decoration: BoxDecoration(
-                    color: isUser ? const Color(0xFFC62828) : Colors.amber.shade50,
+                    color: isUser ? accent : Colors.amber.shade50,
                     borderRadius: BorderRadius.circular(14),
                     border: isUser ? null : Border.all(color: Colors.amber.shade200),
                   ),
@@ -1131,8 +1654,8 @@ class _AiTutorPageState extends State<AiTutorPage> {
                           iconSize: 20,
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints(),
-                          icon: Icon(Icons.volume_up, color: isUser ? Colors.white : const Color(0xFFC62828)),
-                          onPressed: () => _svc.speak((m['text'] ?? '').split('\n').first),
+                          icon: Icon(Icons.volume_up, color: isUser ? Colors.white : accent),
+                          onPressed: () => _svc.speak((m['text'] ?? '').split('\n').first, lang: widget.lang),
                         ),
                       ),
                     ],
@@ -1163,7 +1686,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
             children: [
               FloatingActionButton.small(
                 heroTag: 'offline_mic_btn',
-                backgroundColor: _isListening ? Colors.red : const Color(0xFFC62828),
+                backgroundColor: _isListening ? Colors.red : accent,
                 foregroundColor: Colors.white,
                 onPressed: _listenForOfflineVoice,
                 child: Icon(_isListening ? Icons.stop : Icons.mic),
@@ -1173,7 +1696,9 @@ class _AiTutorPageState extends State<AiTutorPage> {
                 child: TextField(
                   controller: _offlineCtrl,
                   decoration: InputDecoration(
-                    hintText: _isListening ? 'Mendengarkan Mandarin...' : 'Tekan Mic untuk bicara atau ketik...',
+                    hintText: _isListening
+                        ? 'Mendengarkan...'
+                        : (widget.lang == 'de' ? 'Bicara Jerman atau ketik...' : 'Bicara Mandarin atau ketik...'),
                     border: const OutlineInputBorder(),
                     isDense: true,
                   ),
@@ -1190,18 +1715,21 @@ class _AiTutorPageState extends State<AiTutorPage> {
   }
 
   Widget _buildOfflineRoleplay() {
-    final scenario = MandarinData.roleplayScenarios[_scenarioIdx];
+    final scenarios = AppCurriculum.scenarios(widget.lang);
+    final safeIdx = _scenarioIdx < scenarios.length ? _scenarioIdx : 0;
+    final scenario = scenarios[safeIdx];
     final step = _stepIdx != null ? scenario.steps[_stepIdx!] : null;
+    final accent = AppCurriculum.accentColor(widget.lang);
 
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
         DropdownButtonFormField<int>(
-          value: _scenarioIdx,
-          decoration: const InputDecoration(labelText: 'Pilih Skenario Offline (HSK 1–4)', border: OutlineInputBorder()),
+          value: safeIdx,
+          decoration: const InputDecoration(labelText: 'Pilih Skenario Offline', border: OutlineInputBorder()),
           items: List.generate(
-            MandarinData.roleplayScenarios.length,
-            (i) => DropdownMenuItem(value: i, child: Text(MandarinData.roleplayScenarios[i].title)),
+            scenarios.length,
+            (i) => DropdownMenuItem(value: i, child: Text(scenarios[i].title)),
           ),
           onChanged: (v) {
             if (v != null) {
@@ -1210,7 +1738,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
                 _stepIdx = 0;
                 _roleplayHint = '';
               });
-              _svc.speak(MandarinData.roleplayScenarios[v].steps[0].botHanzi);
+              _svc.speak(scenarios[v].steps[0].botHanzi, lang: widget.lang);
             }
           },
         ),
@@ -1230,7 +1758,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
                         _stepIdx = 0;
                         _roleplayHint = '';
                       });
-                      _svc.speak(scenario.steps[0].botHanzi);
+                      _svc.speak(scenario.steps[0].botHanzi, lang: widget.lang);
                     },
                     child: const Text('Ulangi Skenario'),
                   ),
@@ -1240,7 +1768,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
           )
         else ...[
           Card(
-            color: Colors.red.shade50,
+            color: accent.withAlpha(20),
             child: Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -1250,12 +1778,12 @@ class _AiTutorPageState extends State<AiTutorPage> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       const Text('🗣️ Lawan Bicara:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      IconButton(icon: const Icon(Icons.volume_up, color: Color(0xFFC62828)), onPressed: () => _svc.speak(step.botHanzi)),
+                      IconButton(icon: Icon(Icons.volume_up, color: accent), onPressed: () => _svc.speak(step.botHanzi, lang: widget.lang)),
                     ],
                   ),
-                  Text(step.botHanzi, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  Text(step.botHanzi, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold)),
                   const SizedBox(height: 4),
-                  Text(step.botPinyin, style: const TextStyle(color: Color(0xFFC62828), fontSize: 14)),
+                  Text(step.botPinyin, style: TextStyle(color: accent, fontSize: 13)),
                   const SizedBox(height: 4),
                   Text('Arti: ${step.botMeaning}'),
                 ],
@@ -1265,7 +1793,7 @@ class _AiTutorPageState extends State<AiTutorPage> {
           const SizedBox(height: 12),
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
-              backgroundColor: _isListening ? Colors.red : const Color(0xFFC62828),
+              backgroundColor: _isListening ? Colors.red : accent,
               foregroundColor: Colors.white,
               padding: const EdgeInsets.symmetric(vertical: 12),
             ),
@@ -1284,19 +1812,19 @@ class _AiTutorPageState extends State<AiTutorPage> {
           ...step.options.map((opt) => Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
-                  title: Text(opt.hanzi, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                  title: Text(opt.hanzi, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                   subtitle: Text('${opt.pinyin}\n${opt.meaning}'),
                   isThreeLine: true,
-                  trailing: IconButton(icon: const Icon(Icons.volume_up), onPressed: () => _svc.speak(opt.hanzi)),
+                  trailing: IconButton(icon: const Icon(Icons.volume_up), onPressed: () => _svc.speak(opt.hanzi, lang: widget.lang)),
                   onTap: () {
                     setState(() {
                       _stepIdx = opt.nextStepIndex;
                       _roleplayHint = '';
                     });
                     if (opt.nextStepIndex != null) {
-                      _svc.speak(scenario.steps[opt.nextStepIndex!].botHanzi);
+                      _svc.speak(scenario.steps[opt.nextStepIndex!].botHanzi, lang: widget.lang);
                     } else {
-                      _svc.speak(opt.hanzi);
+                      _svc.speak(opt.hanzi, lang: widget.lang);
                     }
                   },
                 ),
@@ -1311,7 +1839,9 @@ class _AiTutorPageState extends State<AiTutorPage> {
 // TAB 5: PENGATURAN (100% BAHASA INDONESIA)
 // =======================================================
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key});
+  final String lang;
+
+  const SettingsPage({super.key, required this.lang});
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -1354,8 +1884,8 @@ class _SettingsPageState extends State<SettingsPage> {
         const SizedBox(height: 14),
         Card(
           child: SwitchListTile(
-            title: const Text('Mode Bebas (Buka Semua Level HSK 1–4)'),
-            subtitle: const Text('Aktifkan jika ingin langsung belajar HSK 2, 3, atau 4 tanpa menunggu syarat kelulusan.'),
+            title: const Text('Mode Bebas (Buka Semua Level)'),
+            subtitle: const Text('Buka semua unit Mandarin (0–HSK 4) & Jerman (0–C1) tanpa menunggu syarat kelulusan.'),
             value: _freeMode,
             onChanged: (v) async {
               await _svc.setFreeMode(v);
@@ -1410,12 +1940,13 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('📶 Cara Aktifkan Suara Mandarin Offline di Android', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Text('📶 Cara Aktifkan Suara Mandarin & Jerman Offline di Android',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
                 SizedBox(height: 8),
                 Text('1. Suara Pembaca / Listening (TTS) Offline:\n'
-                    '   Pengaturan HP -> Sistem -> Bahasa & Masukan -> Output Teks-ke-Ucapan -> Ikon Gerigi Google Speech -> Instal data suara -> Unduh "Chinese (China)".\n\n'
+                    '   Pengaturan HP -> Sistem -> Bahasa & Masukan -> Output Teks-ke-Ucapan -> Ikon Gerigi Google Speech -> Instal data suara -> Unduh "Chinese (China)" DAN "German (Germany)".\n\n'
                     '2. Pengenalan Suara / Speaking Mic (STT) Offline:\n'
-                    '   Aplikasi Google -> Setelan -> Suara -> Pengenalan Ucapan Offline -> Unduh paket bahasa Mandarin Tiongkok.'),
+                    '   Aplikasi Google -> Setelan -> Suara -> Pengenalan Ucapan Offline -> Unduh paket Mandarin Tiongkok & Deutsch (Deutschland).'),
               ],
             ),
           ),
